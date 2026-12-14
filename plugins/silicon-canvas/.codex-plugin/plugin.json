@@ -1,6 +1,6 @@
 {
   "name": "silicon-canvas",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Create clear, beautiful and consistent chip architecture, algorithm and product visuals with Image Gen.",
   "author": {"name": "Jiale Wang"},
   "homepage": "https://du-du-wang.github.io/silicon-canvas/",
