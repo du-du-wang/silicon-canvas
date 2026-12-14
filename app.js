@@ -77,8 +77,8 @@ function renderFigure() {
   const selected = figure(); if (!selected) return;
   state.figureId = selected.id; $('figureChoice').value = selected.id;
   $('resultTitle').textContent = selected.title || state.result.spec.title;
-  // The complete, unmodified compiler prompt is the primary hand-off.
-  $('promptOutput').value = selected.prompt || '';
+  // Same Image Gen brief as the MCP and the downloadable drawing package.
+  $('promptOutput').value = selected.generation_prompt || selected.prompt || '';
   $('copyLabel').textContent = '复制提示词'; handoffHint();
 }
 function renderResult(result, savedInput) {
