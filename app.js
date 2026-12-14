@@ -1,7 +1,7 @@
 import { Compiler } from './compiler.js';
 import { complete, providerSettings } from './provider.js';
 import { renderOptionPreview } from './option-previews.js';
-import { setupArtworkCarousel } from './artwork-carousel.js?v=20261023-gallery';
+import { setupArtworkCarousel } from './artwork-carousel.js?v=0.8.0';
 import { setupArtworkViewer } from './artwork-viewer.js?v=20261023-gallery';
 
 const $ = (id) => document.getElementById(id);

@@ -232,7 +232,13 @@ export function setupArtworkCarousel({ strips, strip, previous, next, pause, int
     if (animation) finish();
     cancelTimer(); cancelSettle(); nativeRow = null;
   });
-  listen(view, 'pageshow', () => { pageInactive = false; refresh(); });
+  listen(view, 'pageshow', () => {
+    // The first pageshow can arrive after a visitor already started navigating.
+    // Only a page restored after pagehide needs its geometry and timer reset.
+    if (!pageInactive) return;
+    pageInactive = false;
+    refresh();
+  });
   listen(view, 'resize', refresh);
   listen(motion, 'change', () => { if (motion.matches && animation) finish(); schedule(); });
   const observer = typeof view.IntersectionObserver === 'function'
