@@ -1,12 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 (unreleased)
 
+- Plan a reader question and visible evidence in the host's existing semantic response. Aligned positions, matched views, shared resources and return paths have distinct layouts. Default artwork lettering is English.
+- Inspect the actual bitmap for connection endpoints, guards, membership, sampled values, grid dimensions and repeated views. Reuse the current attempt when review evidence is incomplete. Preserve the strongest technically sound image across edits.
+- The web workbench, MCP and drawing bundle share the generation prompt. The longer technical contract remains available separately.
 - Compact Image Gen prompts and figure-specific canvas suggestions, with the full review contract available separately.
 - Image review loop with bitmap measurements, independent visual readback, and targeted edits or regeneration. Selection prioritizes images without outstanding technical issues.
 - Codex plugin with a discoverable marketplace entry, Silicon Canvas branding, the drawing workflow Skill, and its bundled MCP launcher.
 - Isolated, pinned backend setup on first use; existing clients can continue using the standalone MCP installation.
-- Plugin installation instructions in the README and Agent setup page.
+- Plugin installation instructions in the README and MCP guide.
 
 ## 0.7.0 — 2026-10-19
 

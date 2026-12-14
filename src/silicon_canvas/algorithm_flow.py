@@ -269,7 +269,7 @@ def compile_figure(figure, spec, settings, palette, required_labels=()):
     name = lambda nid: json.dumps(by_id[nid]["label"], ensure_ascii=False)
     contract = figure.get("design_contract", {})
     width_mm, body_pt, signal_pt = (contract.get("target_width_mm", 160), contract.get("body_pt", 9), contract.get("signal_pt", 8.5))
-    figure["visual_contract"] = visual_language.build(settings, "algorithm")
+    figure["visual_contract"] = visual_language.build(settings, "algorithm", palette)
     lines = ["Generate one publication-quality ALGORITHM DATAFLOW figure with Image Gen from this complete source-backed brief. No input guide image is required.",
              "The figure explains mathematical data objects, operations and dependencies, with the clarity of an algorithm paper. It is not a chip floorplan, hardware block inventory, timing chart or numbered process dashboard.",
              visual_language.describe(figure["visual_contract"]),

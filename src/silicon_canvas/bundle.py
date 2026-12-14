@@ -34,6 +34,8 @@ def build(result,figure_id=''):
             if not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',f['id']):raise ValueError('视图 ID 无效。')
             folder='figures/'+f['id']+'/'
             archive.writestr(folder+'prompt.txt',f.get('generation_prompt',f['prompt']))
+            if f.get('reader_intent'):
+                archive.writestr(folder+'reader-intent.json',json.dumps(f['reader_intent'],ensure_ascii=False,indent=2))
             archive.writestr(folder+'contract.txt',f['prompt'])
             archive.writestr(folder+'caption.txt',f['caption'])
             archive.writestr(folder+'edit-prompt.txt',f['edit_prompt'])
@@ -71,5 +73,17 @@ def build(result,figure_id=''):
                 ref['source_url']=sources.get(path.relative_to(REFERENCE_ROOT).as_posix(),'')
                 ref['path']=rel
         archive.writestr('result.json',json.dumps(portable,ensure_ascii=False,indent=2))
-        archive.writestr('USE.txt','先选择 primary=true 的主图；technical_annex 是按需使用的精确附图。最终图片由 Image Gen 生成。\n商业渲染与系统插画默认用 prompt.txt 或 complete-prompt.txt 一次生成完整图文；explanation_plan 说明读者问题与可见功能、上下文和关系。只有明确要保留已批准主体或分步精修时才提供 refine-prompt.txt，编辑目标是真实成图。\ncomposition-guide.png 是可选取景参考，不是实际几何、制造图或编辑目标。逻辑功能区、器件符号与接口可解释源规格，比例与位置是概念表现；完整事实及未显示关系保存在 result.json.spec、图注与技术附图。\n算法数据流主图使用 prompt.txt 直接生图，无需 layout-guide.png；algorithm-flow-plan.json 记录张量/算子角色、源形状、并行汇合、状态循环、驻留与依赖列。generation_inputs 为空表示文本方案，不要附硬件底稿强行描图。\n工程图使用 prompt.txt 和 layout-guide.png，按 generation_inputs 的角色和编号附图，保持模块、归属、端点与方向。工程图缺少合格底稿时查看预检与限制。\n实际成图按所选用途核对解释能力、源关系、文字与审美，编译和底稿检查不等于图片通过。参考厂商与论文的画法，不继承其拓扑、数量、工艺或品牌。\n')
+        archive.writestr('USE.txt', (
+            '优先使用 primary=true 的主图。technical_annex 是可选的精确附图。\n'
+            '用 Image Gen 生成最终图片。prompt.txt 是实际生图提示词，contract.txt 用于核对要求。'
+            'reader-intent.json 记录想让读者读懂的关系和可见依据。\n'
+            '需要结构参考的工程图使用 prompt.txt 和 layout-guide.png，按 generation_inputs 的角色和编号附图。'
+            '检查模块归属、标签、端点与方向。若必需的参考图缺失，请先检查布局限制。\n'
+            'generation_inputs 为空时直接使用 prompt.txt。算法图按张量形状与依赖关系读图。'
+            '位置映射按格核对数值、空白和边界，分阶段视图核对相同对象与每一阶段的变化。\n'
+            '商业渲染与系统插画默认一次生成完整图文。composition-guide.png 仅供取景参考，'
+            '功能区和器件位置不代表实测几何。分步精修使用实际成图和 refine-prompt.txt。\n'
+            '先看成图能否回答阅读问题，再对照 review-manifest.json 和 result.json 核对事实。'
+            '采用厂商和论文的表达方法时保留本设计的数量、连接和标识。\n'
+        ))
     return buf.getvalue()

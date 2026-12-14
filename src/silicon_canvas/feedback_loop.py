@@ -22,13 +22,15 @@ from __future__ import annotations
 
 import difflib
 import io
+import math
 import re
-import unicodedata
+from . import observations
+from .observations import normalize, similar as _similar
 from typing import Any
 
-from PIL import Image
+from PIL import Image, ImageChops
 
-VERSION = "LOOP1"
+VERSION = "LOOP2"
 MAX_IMAGE_BYTES = 40 * 1024 * 1024
 IMAGE_FORMATS = {"PNG": "png", "JPEG": "jpg", "WEBP": "webp"}
 DEFAULT_MAX_ATTEMPTS = 4
@@ -36,7 +38,7 @@ MAX_EDIT_ITEMS = 8
 
 AESTHETIC_DIMENSIONS = {
     "composition": "Canvas use and balance: the figure fills the frame, no large empty bands, nothing cramped or cut off.",
-    "hierarchy": "Reading order is obvious; the main path and groups stand out, secondary detail recedes.",
+    "hierarchy": "At thumbnail scale, the main structure is clear from silhouette and alignment. At reading size, each key path is easy to follow.",
     "color": "Few colors, each with one consistent meaning; no rainbow blocks, glow or decorative gradients.",
     "typography": "One typeface, consistent sizes and weights, legible at document size, math typeset properly.",
     "lines": "Thin consistent strokes, clean arrowheads that land on borders, no arrows crossing text or each other needlessly.",
@@ -63,7 +65,7 @@ def load_image(data: bytes) -> tuple[Image.Image, str]:
 
 def dhash(image: Image.Image) -> str:
     small = image.convert("L").resize((9, 8), Image.LANCZOS)
-    pixels = list(small.getdata())
+    pixels = small.tobytes()
     bits = "".join("1" if pixels[row * 9 + col] > pixels[row * 9 + col + 1] else "0" for row in range(8) for col in range(8))
     return "%016x" % int(bits, 2)
 
@@ -72,12 +74,32 @@ def hamming(a: str, b: str) -> int:
     return bin(int(a, 16) ^ int(b, 16)).count("1")
 
 
+def _document_viewport(rgb, background):
+    """Suggest a non-destructive document crop, keeping faint strokes and padding.
+
+    This is a layout hint, never applied to the delivered image. Ignore even
+    very large margins when the outer field has detail or an uneven tone.
+    """
+    diff = ImageChops.difference(rgb, Image.new("RGB", rgb.size, background))
+    mask = diff.point(([0] * 13 + [255] * 243) * 3)
+    bounds = mask.getbbox()
+    if not bounds:
+        return None
+    w, h = rgb.size
+    pad = max(8, math.ceil(min(w, h) * .045))
+    x0, y0, x1, y1 = bounds
+    rect = [max(0, x0 - pad), max(0, y0 - pad), min(w, x1 + pad), min(h, y1 + pad)]
+    if (rect[2] - rect[0]) * (rect[3] - rect[1]) >= .8 * w * h:
+        return None
+    return {"bounds_px": rect, "basis": "left, top, right, bottom; exclusive end. Preview in the document before use."}
+
+
 def inspect_image(image: Image.Image, *, expected_aspect: float | None = None, target_width_mm: float | None = None,
                   flat_figure: bool = True, previous_hashes: list[str] | None = None) -> dict[str, Any]:
     width, height = image.size
     rgb = image.convert("RGB")
     scale = 400 / max(width, height)
-    small = rgb.resize((max(1, round(width * scale)), max(1, round(height * scale))), Image.BILINEAR)
+    small = rgb.resize((max(2, round(width * scale)), max(2, round(height * scale))), Image.BILINEAR)
     sw, sh = small.size
     pixels = small.load()
     border = [pixels[x, y] for x in range(sw) for y in (0, 1, sh - 2, sh - 1)] + [pixels[x, y] for y in range(sh) for x in (0, 1, sw - 2, sw - 1)]
@@ -107,8 +129,11 @@ def inspect_image(image: Image.Image, *, expected_aspect: float | None = None, t
                     cells += 1
         metrics.update(occupancy=round(occupancy, 3), margins={k: round(v, 3) for k, v in margins.items()}, filled_cells_of_16=cells)
         if flat_figure:
-            empty = [side for side, value in margins.items() if value > 0.18]
+            empty = [side for side, value in margins.items() if value > 0.25]
             if occupancy < 0.5 or empty:
+                viewport = _document_viewport(rgb, background)
+                if viewport:
+                    metrics["document_viewport"] = viewport
                 issues.append({"dimension": "composition", "severity": "minor",
                                "issue": "The figure uses about %d%% of the canvas%s; enlarge it to fill the frame." % (
                                    round(occupancy * 100), (" with large empty " + "/".join(empty) + " bands") if empty else "")})
@@ -116,7 +141,7 @@ def inspect_image(image: Image.Image, *, expected_aspect: float | None = None, t
                 issues.append({"dimension": "composition", "severity": "minor", "issue": "The figure sits off-center; balance the margins."})
     if flat_figure:
         hsv = small.convert("HSV")
-        hues = [h * 12 // 256 for h, s, v in hsv.getdata() if s > 70 and v > 70]
+        hues = [h * 12 // 256 for h, s, v in (hsv.get_flattened_data() if hasattr(hsv, "get_flattened_data") else hsv.getdata()) if s > 70 and v > 70]
         saturated = len(hues) / (sw * sh)
         families = sorted({h for h in set(hues) if hues.count(h) > max(20, len(hues) * 0.04)})
         metrics.update(saturated_fraction=round(saturated, 3), accent_hue_families=len(families))
@@ -135,7 +160,7 @@ def inspect_image(image: Image.Image, *, expected_aspect: float | None = None, t
     for index, previous in enumerate(previous_hashes or [], start=1):
         if previous and hamming(previous, metrics["dhash"]) <= 3:
             metrics["near_duplicate_of_attempt"] = index
-            issues.append({"dimension": "finish", "severity": "minor", "issue": "Nearly identical to attempt %d; the last change did not take effect." % index})
+            # A successful glyph-only correction often preserves the thumbnail hash.
     return {"metrics": metrics, "issues": issues}
 
 
@@ -160,44 +185,62 @@ COLD_READ_SCHEMA = {
 
 
 def cold_read_task(family: str) -> dict[str, Any]:
-    timing = family.endswith("sampled-timing")
+    # No literal source data, checks or hints about the expected answer here.
+    dimensions = dict(AESTHETIC_DIMENSIONS)
+    additional = {}
+    extra = []
+    if family == "render":
+        dimensions.update(
+            composition="Silhouette, physical scale, cropping and intentional negative space.",
+            hierarchy="The main product reads first. Secondary parts and any labels orient the viewer.",
+            color="Coherent material palette, reflected light, separation and highlight control.",
+            typography="Legibility and alignment of any printed details. If absent, score cleanliness of surfaces.",
+            lines="Perspective, physical joins, occlusion and any pointers are precise.",
+            finish="Material credibility and contact shadows, no fused parts, stray lettering or clipping.")
+        additional["objects"] = {"type": "array", "items": {"type": "string"}}
+        extra.append("objects: list all distinguishable physical objects, counts, attachments, foreground/background and visible layers. Do not infer hidden parts. Separate illustration overlays from actual objects.")
+    if family.startswith("visual:"):
+        dimensions["lines"] = "Registration, consistency of boundaries and visual correspondence. Judge any arrows on clarity."
+        if family.endswith("mapping") or family.endswith("spatial"):
+            additional["tracks"] = {"type": "array", "items": {"type": "object", "properties": {
+                "label": {"type": "string"}, "values": {"type": "array", "items": {"type": "string"}},
+                "outside": {"type": "array", "items": {"type": "integer", "minimum": 0}}}}}
+            extra.append('tracks: if discrete strips or grids are visible, list top-to-bottom {label,values,outside}. Read each slot left-to-right, "" for blank, "?" for unreadable. Outside is a list of zero-based indices beyond the enclosing solid boundary, [] if none. Do not guess unshown slots.')
+        else:
+            additional["panels"] = {"type": "array", "items": {"type": "object"}}
+            extra.append("In summary describe the visible arrangement of views, including how to read across or down the page.")
+            extra.append("panels: in reading order, list {label,nodes,connections} per distinct view. Use the exact local names and the same connection format within each panel. Put only connectors OUTSIDE those views in the top-level connections list.")
+    if family.endswith("sampled-timing"):
+        dimensions["lines"] = "Columns and labels accurately registered, unambiguous sample positions."
+        extra.append("timing: the observed table as {columns: [...], rows: {signal: [values]}}. Include even clock marker rows, with [] when no literal values. Preserve all signs and blanks.")
+    if family.endswith("state-machine"):
+        extra.append("Include every self-loop and exact guard. Describe the initial arrow and reset in summary, not as source-less connections.")
+    if family == "algorithm":
+        additional["matrices"] = {"type": "array", "items": {"type": "object", "properties": {
+            "label": {"type": "string"}, "rows": {"type": "integer"}, "columns": {"type": "integer"}}}}
+        extra.append("Preserve signs, case, axes, transpose marks and indices. Transcribe each shape or equation separately. "
+                     "Use _ for subscripts and ^ for superscripts. If there are explicit cell grids, count their actual visible "
+                     "rows and columns independently of printed shapes. Return matrices: [{label,rows,columns}]. Do not count shading on solid slabs.")
     return {
         "blind": True,
         "instructions": "\n".join([
-            "Cold read. Describe only what is visible in this image. Do not use the original request, the specification or what the image is supposed to show.",
-            "Best: give only the image and these instructions to a fresh model context (a subagent or a separate call) that has not seen the request. Otherwise, write the cold read before looking at the request again.",
-            "1. summary: one sentence on what the figure shows and what a reader would conclude.",
-            "2. texts: transcribe every readable text exactly as drawn, including misspellings, one entry per label.",
-            "3. connections: every arrow or connector, with the text of the block where it starts ('from') and ends ('to'), its label, and whether it is two-headed or dashed. Name a block inside a container by the block, not the container.",
-            "4. groups: every frame or container and the labels inside it.",
-            *(["5. timing: the table as {columns: [...], rows: {signal: [values]}}."] if timing else []),
-            "6. unclear: anything you cannot read or trace with confidence. 7. defects: only real defects (garbled text, broken lines, stray marks); leave it empty if there are none.",
-            "Report what you see, not what is likely intended. If an arrow end is ambiguous, list it under unclear instead of guessing.",
+            "Cold read in fresh context. Use only this bitmap. No request, plan or inferred corrections.",
+            "summary: what a reader concludes and the visual evidence for it.",
+            "texts: transcribe every readable label exactly once per occurrence, including mistakes. Separate names, annotations and signal labels.",
+            "connections: for each actual arrow, give from, to, exact label, dashed and bidirectional. Use exact endpoint names. Qualify ambiguous names with immediate owner/name. Exclude identification pointers.",
+            "groups: for each visible grouping boundary, give label and exact immediate members (not grandchildren).",
+            *extra,
+            "unclear: anything unreadable or ambiguous, including endpoints. defects: broken lines, stray ink or malformed lettering. Use [] if none. Do not infer a path through an obstruction.",
         ]),
-        "schema": COLD_READ_SCHEMA,
-        "aesthetic_rubric": {"scale": "1 (poor) to 5 (excellent); give one short note for any score below 4.", "dimensions": AESTHETIC_DIMENSIONS},
+        "schema": {**COLD_READ_SCHEMA, "properties": {**COLD_READ_SCHEMA["properties"], **additional}},
+        "aesthetic_rubric": {"scale": "1 poor to 5 excellent. Give one short note for each dimension.", "dimensions": dimensions},
     }
 
 
 # --- comparison ----------------------------------------------------------------
 
-_SUPERSCRIPT_T = str.maketrans({"ᵀ": "t", "⊤": "t", "ᵗ": "t", "×": "x", "−": "-", "–": "-", "—": "-", "√": "sqrt"})
-
-
-def normalize(text: Any) -> str:
-    value = unicodedata.normalize("NFKC", str(text or "")).translate(_SUPERSCRIPT_T).lower()
-    return re.sub(r"[\s\^_{}\\$*·,.:;'\"`()\[\]\-]+", "", value)
-
-
 def _pieces(text: str) -> list[str]:
-    return [normalize(p) for p in re.split(r"[\s,;:|/]+|(?<=\))|(?=\()", str(text)) if normalize(p)]
-
-
-def _similar(a: str, b: str) -> bool:
-    """Close enough to be a misspelling: high similarity or a transposition."""
-    if len(a) < 4 or len(b) < 4:
-        return False
-    return difflib.SequenceMatcher(None, a, b).ratio() >= 0.8 or (sorted(a) == sorted(b) and a != b)
+    return [normalize(p) for p in re.split(r"[\s,;:|/]+", str(text)) if normalize(p)]
 
 
 class _TextIndex:
@@ -214,13 +257,8 @@ class _TextIndex:
             return "found", None
         if key in self.full:
             return "found", None
-        # A label only counts as present inside a longer text when that text is
-        # not itself another planned string (SiLU inside "H = SiLU(G) ⊙ U").
-        hosts = [full for full in self.full if full not in self.planned or full == key]
-        if key in {p for raw, full in zip(self.raw, self.full) if full in hosts for p in _pieces(raw)}:
-            return "found", None
-        if len(key) >= 4 and any(key in full for full in hosts):
-            return "found", None
+        # Whole labels only. Finding a variable in another equation or in an
+        # unrelated longer name is not evidence that the object exists.
         best, best_ratio = None, 0.0
         for raw, full in zip(self.raw, self.full):
             if full in self.planned and full != key:
@@ -233,42 +271,21 @@ class _TextIndex:
         return "missing", None
 
 
-def _resolver(content: dict[str, Any]):
-    """Map a visible name to the set of element ids it can stand for."""
-    entries = []
-    for element in content["elements"]:
-        entries.append((normalize(element["label"]), {element["id"]}))
-        for child in element.get("children", []):
-            entries.append((normalize(child), {element["id"]}))
-
-    def resolve(name: str) -> set[str]:
-        key = normalize(name)
-        if not key:
-            return set()
-        exact = set().union(*[ids for label, ids in entries if label == key] or [set()])
-        if exact:
-            return exact
-        contained = set().union(*[ids for label, ids in entries if len(label) >= 3 and (label in key or key in label)] or [set()])
-        if contained:
-            return contained
-        close = [ids for label, ids in entries if _similar(key, label)]
-        return set().union(*close) if close else set()
-    return resolve
-
-
 def compare(content: dict[str, Any], allowed: list[str], cold_read: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(cold_read, dict) or not isinstance(cold_read.get("texts"), list) or not isinstance(cold_read.get("connections"), list):
         raise ValueError("cold_read must contain 'texts' and 'connections' lists (see the cold-read schema).")
     texts = [str(t) for t in cold_read["texts"]][:2000]
-    for group in cold_read.get("groups") or []:
-        if isinstance(group, dict) and group.get("label"):
+    for group in observations.records(cold_read.get("groups", []), "groups"):
+        if group.get("label"):
             texts.append(str(group["label"]))
+    corrections = {}
     index = _TextIndex(texts, allowed)
     issues: list[dict[str, Any]] = []
 
     def text_check(label, kind, severity, where=""):
         state, closest = index.find(label)
         if state == "misspelled":
+            corrections[normalize(closest)] = normalize(label)
             issues.append({"type": "misspelled_text", "severity": severity, "expected": label, "seen": closest, "where": where})
         elif state == "missing":
             issues.append({"type": "missing_" + kind, "severity": severity, "expected": label, "where": where})
@@ -281,90 +298,55 @@ def compare(content: dict[str, Any], allowed: list[str], cold_read: dict[str, An
             text_check(child, "element", "major", where=element["label"])
         for line in element.get("lines", []):
             text_check(line, "annotation", "minor", where=element["label"])
-    for group in content["groups"]:
-        text_check(group["label"], "group_label", "minor")
+    if not content.get("panels"):
+        for group in content["groups"]:
+            text_check(group["label"], "group_label", "minor")
+    for label in content.get("required", []):
+        text_check(label, "required_text", "major")
 
-    # Unexpected text: transcribed strings that match nothing the prompt allowed.
-    allowed_index = _TextIndex(allowed)
-    allowed_full = [normalize(a) for a in allowed]
-    for raw in texts:
+    # Avoid "fixing" labels that belong to the selected explanatory render.
+    allowed_full = {normalize(a) for a in allowed}
+    corrected = set(corrections)
+    for raw in dict.fromkeys(texts):
         key = normalize(raw)
-        if len(key) < 2 or key.isdigit():
+        if not key or key in allowed_full or key in corrected:
             continue
-        if key in allowed_index.pieces or any(len(key) >= 3 and (key in a or a in key) for a in allowed_full if len(a) >= 2):
-            continue
-        if any(_similar(key, a) for a in allowed_full):
-            continue  # Reported as a misspelling of the planned text instead.
-        if all(len(p) <= 1 or p in allowed_index.pieces for p in _pieces(raw)):
+        # A combined transcription may concatenate complete legal labels.
+        parts = _pieces(raw)
+        if len(parts) > 1 and all(p in allowed_full for p in parts):
             continue
         issues.append({"type": "unexpected_text", "severity": "minor", "seen": raw})
-
-    # Connections.
-    resolve = _resolver(content)
-    expected = [dict(c, matched=0, reversed=0) for c in content["connections"]]
-    for obs in cold_read["connections"][:1000]:
-        if not isinstance(obs, dict):
-            continue
-        sources, targets = resolve(obs.get("from", "")), resolve(obs.get("to", ""))
-        if not sources or not targets:
-            issues.append({"type": "unresolved_connection", "severity": "minor", "seen": "%s -> %s" % (obs.get("from", "?"), obs.get("to", "?")),
-                           "note": "An arrow end does not match any planned block."})
-            continue
-        hit = False
-        directions = [(sources, targets)] + ([(targets, sources)] if obs.get("bidirectional") else [])
-        for src, dst in directions:
-            candidates = [c for c in expected if c["source_id"] in src and c["target_id"] in dst]
-            if candidates:
-                chosen = min(candidates, key=lambda c: c["matched"])
-                chosen["matched"] += 1
-                hit = True
-                if chosen.get("label") and obs.get("label") and index.find(chosen["label"])[0] == "missing" \
-                        and difflib.SequenceMatcher(None, normalize(chosen["label"]), normalize(obs["label"])).ratio() < 0.8:
-                    issues.append({"type": "wrong_connection_label", "severity": "minor", "connection": "%s -> %s" % (chosen["source"], chosen["target"]),
-                                   "expected": chosen["label"], "seen": obs["label"]})
-        if obs.get("bidirectional") and hit and not any(c.get("bidirectional") for c in expected
-                                                        if c["source_id"] in sources and c["target_id"] in targets):
-            issues.append({"type": "extra_arrowhead", "severity": "minor", "seen": "%s <-> %s" % (obs.get("from"), obs.get("to"))})
-        if hit:
-            continue
-        reverse = [c for c in expected if c["source_id"] in targets and c["target_id"] in sources and not c.get("bidirectional")]
-        if reverse:
-            reverse[0]["reversed"] += 1
-            continue
-        issues.append({"type": "extra_connection", "severity": "major", "seen": "%s -> %s" % (obs.get("from"), obs.get("to"))})
-    for c in expected:
-        if c["matched"]:
-            if c["matched"] > 1:
-                issues.append({"type": "duplicate_connection", "severity": "minor", "connection": "%s -> %s" % (c["source"], c["target"])})
-            continue
-        if c["reversed"]:
-            issues.append({"type": "reversed_connection", "severity": "major", "connection": "%s -> %s" % (c["source"], c["target"]), "label": c.get("label", "")})
-        else:
-            issues.append({"type": "missing_connection", "severity": "major", "connection": "%s -> %s" % (c["source"], c["target"]), "label": c.get("label", "")})
-
-    # Timing tables.
-    if content.get("timing") and isinstance(cold_read.get("timing"), dict):
-        seen_rows = {normalize(k): v for k, v in (cold_read["timing"].get("rows") or {}).items()}
-        for row in content["timing"]["rows"]:
-            if not row["values"]:
-                continue
-            observed = seen_rows.get(normalize(row["label"]))
-            if observed is None:
-                issues.append({"type": "missing_timing_row", "severity": "major", "expected": row["label"]})
-            elif [normalize(v) for v in observed] != [normalize(v) for v in row["values"]]:
-                issues.append({"type": "wrong_timing_values", "severity": "major", "row": row["label"],
-                               "expected": " ".join(row["values"]), "seen": " ".join(str(v) for v in observed)})
-    elif content.get("timing"):
-        issues.append({"type": "timing_not_read", "severity": "minor", "note": "The cold read did not transcribe the timing table."})
+    expected_count, matched = len(content["connections"]), 0
+    if content.get("product"):
+        if not str(cold_read.get("summary") or "").strip() and not cold_read.get("objects"):
+            issues.append({"type": "empty_render_read", "severity": "major", "fix": "Make the primary product and its shape unambiguous."})
+        # An assembly lead, attachment or callout is not a directed graph edge.
+        # Verify it against the source with the host's separate observations.
+    elif content.get("panels"):
+        matched = observations.compare_panels(content, cold_read, issues, corrections)
+        expected_count = sum(len(p["connections"]) for p in content["panels"])
+    else:
+        observations.compare_groups(content, cold_read, issues)
+        matched = observations.compare_edges(content["elements"], content["connections"], cold_read["connections"], issues, corrections)
+    if content.get("timing"):
+        observations.compare_timing(content["timing"], cold_read.get("timing"), issues)
+    if content.get("tracks"):
+        observations.compare_tracks(content["tracks"], cold_read, issues)
+    if content.get("family") == "algorithm" and cold_read.get("matrices"):
+        observations.compare_matrices(content["elements"], cold_read["matrices"], issues)
+    unclear_items = [str(u).strip() for u in (cold_read.get("unclear") or [])[:20] if str(u).strip()]
+    if not content.get("product"):
+        for unclear in unclear_items:
+            issues.append({"type": "ambiguous", "severity": "major", "seen": str(unclear),
+                           "fix": "Make this legible and unambiguous: " + str(unclear)})
     for defect in (cold_read.get("defects") or [])[:20]:
         issues.append({"type": "defect", "severity": "minor", "seen": str(defect)})
-    expected_count = len(content["connections"])
     return {"issues": issues,
             "counts": {"major": sum(i["severity"] == "major" for i in issues), "minor": sum(i["severity"] == "minor" for i in issues),
                        "planned_elements": len(content["elements"]), "planned_connections": expected_count,
-                       "matched_connections": sum(1 for c in expected if c["matched"])},
+                       "matched_connections": matched},
             "cold_summary": str(cold_read.get("summary", ""))[:600],
-            "unclear": [str(u) for u in (cold_read.get("unclear") or [])[:20]]}
+            "unclear": unclear_items}
 
 
 # --- aesthetics, scoring and decision ---------------------------------------
@@ -376,7 +358,7 @@ def aesthetic_check(scores: Any) -> dict[str, Any]:
     for dimension in AESTHETIC_DIMENSIONS:
         entry = scores.get(dimension)
         score = entry.get("score") if isinstance(entry, dict) else entry
-        if not isinstance(score, (int, float)) or not 1 <= score <= 5:
+        if type(score) not in (int, float) or not 1 <= score <= 5:
             raise ValueError(f"aesthetic.{dimension}.score must be a number from 1 to 5.")
         note = str(entry.get("note", "")) if isinstance(entry, dict) else ""
         result[dimension] = {"score": score, "note": note[:300]}
@@ -397,8 +379,25 @@ def attempt_score(comparison: dict[str, Any], aesthetic: dict[str, Any], objecti
     return round(100 - technical - sum(max(0, 4 - v["score"]) * 5 for v in aesthetic["scores"].values()) - 2 * len(objective), 1)
 
 
+def best_attempt(attempts):
+    """Keep a correct, cleaner image if the final polishing pass regressed."""
+    def priority(item):
+        decision, look = item["decision"], item["aesthetic"]
+        return (decision["technically_correct"], look.get("passed", False),
+                item["score"], look["mean"], decision["action"] == "accept")
+
+    return max((item for item in attempts if item.get("score") is not None), key=priority)
+
+
 def _edit_item(issue: dict[str, Any]) -> str | None:
+    if "panel" in issue:
+        local = _edit_item({k: v for k, v in issue.items() if k != "panel"})
+        return f'In "{issue["panel"]}": {local}' if local else None
+    if issue.get("fix"):
+        return issue["fix"]
     kind = issue["type"]
+    if kind == "missing_required_text":
+        return f'Include the exact text "{issue["expected"]}" at its intended position.'
     if kind == "misspelled_text":
         return f'Change the text "{issue["seen"]}" to exactly "{issue["expected"]}".'
     if kind in {"missing_element", "missing_annotation", "missing_group_label"}:
@@ -407,7 +406,8 @@ def _edit_item(issue: dict[str, Any]) -> str | None:
         return f'Add {noun} "{issue["expected"]}"{where}.'
     if kind == "missing_connection":
         source, target = issue["connection"].split(" -> ", 1)
-        return f'Add one arrow from "{source}" to "{target}"' + (f' labeled "{issue["label"]}".' if issue.get("label") else ".")
+        style = ("dashed " if issue.get("style") == "dashed" else "") + ("two-headed " if issue.get("bidirectional") else "")
+        return f'Add one {style}arrow from "{source}" to "{target}"' + (f' labeled "{issue["label"]}".' if issue.get("label") else ".")
     if kind == "reversed_connection":
         source, target = issue["connection"].split(" -> ", 1)
         return f'Reverse the arrow between "{source}" and "{target}" so it points to "{target}".'
@@ -419,6 +419,8 @@ def _edit_item(issue: dict[str, Any]) -> str | None:
     if kind == "duplicate_connection":
         return f'Keep only one arrow for {issue["connection"]}.'
     if kind == "wrong_connection_label":
+        if not issue["expected"]:
+            return f'Remove the label on {issue["connection"]}, preserving the arrow.'
         return f'Change the label on the arrow {issue["connection"]} from "{issue["seen"]}" to "{issue["expected"]}".'
     if kind == "unexpected_text":
         return f'Remove the text "{issue["seen"]}".'
@@ -443,7 +445,8 @@ def decide(comparison: dict[str, Any], aesthetic: dict[str, Any], objective: lis
     objective_issues = [{"type": "objective", "severity": item["severity"], "issue": item["issue"], "dimension": item["dimension"]} for item in objective]
     all_issues = issues + aesthetic["issues"] + objective_issues
     major = [i for i in issues if i["severity"] == "major"]
-    technical_minor = [i for i in issues if i["severity"] == "minor" and i["type"] not in {"defect"}]
+    technical_minor = [i for i in issues if i["severity"] == "minor" and i["type"] != "host_finding"]
+    polish_requested = any(i["type"] == "host_finding" and i["severity"] == "minor" for i in issues)
     attempt_number = len(history) + 1
     counts = comparison["counts"]
     edge_errors = sum(i["type"] in {"missing_connection", "reversed_connection", "extra_connection"} for i in issues)
@@ -458,7 +461,7 @@ def decide(comparison: dict[str, Any], aesthetic: dict[str, Any], objective: lis
     clean = not major and not technical_minor and not blank
     polish_rounds = sum(1 for previous in history if previous.get("decision", {}).get("technically_correct"))
 
-    if clean and aesthetic["polished"] and not occupancy_bad:
+    if clean and aesthetic["polished"] and not occupancy_bad and not polish_requested:
         action, reason = "accept", "No technical differences from the plan and every aesthetic dimension scored 4 or higher."
     elif clean and aesthetic["passed"] and (polish_rounds >= 1 or attempt_number >= max_attempts):
         action, reason = "accept", "Technically correct and acceptable; one polish round was already tried, so keep the best attempt."
@@ -469,7 +472,8 @@ def decide(comparison: dict[str, Any], aesthetic: dict[str, Any], objective: lis
     elif (blank or missing_elements > max(1, counts["planned_elements"] // 4)
           or edge_errors > max(2, round(counts["planned_connections"] * 0.3))
           or recent_edits >= 2 or (occupancy_bad and aesthetic["scores"]["composition"]["score"] <= 2)
-          or sum(1 for i in issues if _edit_item(i)) > MAX_EDIT_ITEMS):
+          or len({"text_cleanup" if i["type"] == "unexpected_text" else _edit_item(i)
+                  for i in issues if _edit_item(i)}) > MAX_EDIT_ITEMS):
         action = "regenerate"
         reason = ("Too many structural differences for a reliable edit" if edge_errors or missing_elements else
                   "Two edits in a row did not converge" if recent_edits >= 2 else "The composition needs a fresh layout")
@@ -478,7 +482,16 @@ def decide(comparison: dict[str, Any], aesthetic: dict[str, Any], objective: lis
         action, reason = "edit", "The image is close; apply targeted edits to this attempt."
 
     ordered = sorted(all_issues, key=lambda i: (i["severity"] != "major", i["type"] in {"aesthetic", "objective"}))
-    items = [item for item in (_edit_item(i) for i in ordered) if item]
+    # Removing a cluster of unwanted subtitles is one edit. Treating each
+    # separate line as a structural problem needlessly destroys a good layout.
+    extras = [issue["seen"] for issue in ordered if issue["type"] == "unexpected_text"]
+    if len(extras) > 1:
+        ordered = [issue for issue in ordered if issue["type"] != "unexpected_text"]
+        ordered.insert(0, {"type": "text_cleanup", "fix": "Remove these extra text fragments only: " +
+                           ", ".join('"' + t + '"' for t in extras) + ". Keep the remaining lettering and data."})
+    items = list(dict.fromkeys(item for item in (_edit_item(i) for i in ordered) if item))
+    if action == "edit" and not items:
+        action, reason = "regenerate", "The remaining flaw cannot be corrected by a local edit."
     if action == "edit":
         prompt = ("Edit Image 1. Keep the layout, colors, typography and everything not listed unchanged. Make only these changes:\n"
                   + "\n".join(f"{n}. {item}" for n, item in enumerate(items[:MAX_EDIT_ITEMS], start=1)))
@@ -488,5 +501,6 @@ def decide(comparison: dict[str, Any], aesthetic: dict[str, Any], objective: lis
         prompt = generation_prompt + ("\nThe previous attempt had these problems. Avoid them:\n" + "\n".join("- " + a for a in avoid) if avoid else "")
     else:
         prompt = ""
+    major_count = sum(i["severity"] == "major" for i in all_issues)
     return {"action": action, "reason": reason, "attempt": attempt_number, "max_attempts": max_attempts, "technically_correct": clean,
-            "prompt": prompt, "change_list": items, "issue_count": {"major": len(major), "minor": len(all_issues) - len(major)}}
+            "prompt": prompt, "change_list": items, "issue_count": {"major": major_count, "minor": len(all_issues) - major_count}}

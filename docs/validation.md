@@ -27,4 +27,8 @@ The [homepage showcase](../web/index.html#showcaseTitle) contains selected gener
 
 For each new Image Gen trial, review technical correctness, reading order and readability at its intended document size. Keep the exact tool-returned prompt, source, supplied reference roles and original output. Identify subsequent edits separately. Generated labels, routing, formulas and fine physical details can still require another image-editing pass.
 
+Before generating, record the question and observable facts for each input. Read the image without the brief. Then check the original wording, including composition constraints the semantic model may have omitted. For a counted matrix compare marks to the stated shape. For repeated views follow each link inside its own view. For a product image check parts, attachments and occlusion at the requested scale.
+
+Retain the first attempt, all revisions and the selected attempt separately. If comparing workflows, use equal first-pass budgets and disclose differences in prompt language, supplied references and retry policy. Report visual judgments separately from technical errors. A small collection of selected tasks does not establish a success rate.
+
 Reference planning, layout preflight and actual image review have separate states. A new result begins as `not_reviewed`. Neither software tests nor a visually pleasing example prove that arbitrary inputs or image models meet publication requirements.

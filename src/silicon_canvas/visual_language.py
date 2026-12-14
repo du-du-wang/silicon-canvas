@@ -9,8 +9,10 @@ from . import visual_style
 VERSION = "VIS1"
 
 
-def build(settings, family="engineering"):
+def build(settings, family="engineering", palette=None):
     colors = visual_style.palette(settings.get("style", "paper"))
+    if palette:
+        colors.update(palette)
     if family == "algorithm":
         fills = {"tensor": colors["primary"], "operator": colors["secondary"],
                  "state": colors["background"]}
@@ -28,7 +30,7 @@ def build(settings, family="engineering"):
             "palette": colors, "role_fills": fills,
             "character": character.get(settings.get("style"), character["paper"]),
             "typography": "Neutral sans-serif: medium object names, regular signals/conditions, subdued ownership headings. Typeset mathematics properly. No all-bold text or dark title banners.",
-            "hierarchy": "Structure leads; role fills support it, unfilled containers recede. Align peers; reserve whitespace for branches and labels, not padded cards.",
+            "hierarchy": "Align peers. Reserve whitespace for branches and labels. Keep containers quiet.",
             "surface": "Solid fills, crisp narrow strokes, small arrowheads. No gradients, texture, glow, shadows or bevels. Tensor shape cues may express supplied dimensions.",
             "precedence": "Explicit user appearance requests override preset defaults; they never change the selected technical scope, ownership, quantities or directed endpoints."}
 
@@ -36,12 +38,19 @@ def build(settings, family="engineering"):
 def describe(contract):
     colors = contract["palette"]
     fills = "; ".join(role + " " + value for role, value in contract["role_fills"].items())
+    if contract["family"] == "engineering":
+        roles = contract["role_fills"]
+        body = "white" if colors["background"].upper() == "#FFFFFF" else colors["background"]
+        fills = (f'compute fill {roles["compute"]}, storage fill {roles["storage"]}, '
+                 f'sparse control fill {roles["control/state"]}, '
+                 f'interfaces stay {body}. Use unfilled ownership boundaries {visual_style.boundary_color(colors)}. '
+                 f'Containers and same-hardware details have {body} bodies with light headings by default')
     return "\n".join([
         "Graphic language: " + contract["character"],
-        "Palette: background " + colors["background"] + "; ink " + colors["ink"]
+        "Palette: selected background " + colors["background"] + "; ink " + colors["ink"]
         + "; object outline " + visual_style.boundary_color(colors, strong=True)
         + "; quiet ownership boundary " + visual_style.boundary_color(colors) + ".",
-        "Semantic fills: " + fills + ". Apply each role consistently, not a separate hue per object. Meaning must survive grayscale.",
+        "Semantic fills: " + fills + ". Preserve contrast in grayscale.",
         "Typography: " + contract["typography"],
         "Visual hierarchy: " + contract["hierarchy"],
         "Surface: " + contract["surface"],

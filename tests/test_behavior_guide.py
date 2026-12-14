@@ -293,7 +293,8 @@ class BehaviorGuideTests(unittest.TestCase):
                 guide = layout_guide.render(result, figure)
                 self.assertTrue(guide.startswith(b"\x89PNG\r\n\x1a\n"))
                 image = Image.open(io.BytesIO(guide)); image.load()
-                self.assertEqual(image.size, (1800, figure["structure_layout"]["height"]))
+                self.assertEqual(image.size, (figure["structure_layout"]["width"], figure["structure_layout"]["height"]))
+                self.assertEqual(image.width, figure["layout_scene"]["width"])
                 review = figure["review_task"]
                 self.assertEqual(review["status"], "not_reviewed")
                 self.assertEqual(review["semantic_plan"], figure["behavior_plan"])

@@ -39,6 +39,8 @@ def _traces(spec):
             prefix, start, stop, raw = match.groups()
             start, stop = int(start), int(stop)
             values = re.split(r"[\s,，]+", raw.strip())
+            if not 1 <= stop - start <= 31:
+                return None
             candidate = [prefix + str(i) for i in range(start, stop + 1)]
             if not 2 <= len(candidate) <= 32 or len(values) != len(candidate):
                 return None
@@ -125,6 +127,64 @@ def primary(spec, language="en"):
                                 "target_width_mm": 200, "body_pt": 10, "signal_pt": 9}}
 
 
+def _state_corridors(spec, ids, initial, ranks):
+    """Use dedicated, labeled return tracks for a progression with back edges."""
+    if not 2 <= len(ids) <= 7 or len(set(ranks.values())) < len(ids):
+        return None
+    ordered = sorted(ids, key=ranks.get)
+    edges = spec["edges"]
+    if any(n["source"] == n["target"] for n in edges):
+        return None
+    if any(ranks[e["target"]] > ranks[e["source"]] + 1 for e in edges):
+        return None
+    if len({(e["source"], e["target"]) for e in edges}) != len(edges):
+        return None
+    from .publication_render import font
+    face = font(27)
+    if any(font(32).getlength(node["label"]) > 154 for node in spec["nodes"]):
+        return None
+    top, bottom = [], []
+    for i, e in enumerate(edges):
+        distance = ranks[e["source"]] - ranks[e["target"]]
+        if distance > 0:
+            (top if distance == 1 else bottom).append(i)
+    if not (top or bottom) or max(len(top), len(bottom)) > 4:
+        return None
+    if any(len({edges[i][side] for i in bottom}) != len(bottom) for side in ("source","target")):
+        return None
+    clearance = 150 if any("reset" in a.lower() for a in spec["annotations"]) else 58
+    y = clearance + (278 + 86 * (len(top) - 1) if top else 136)
+    height = y + (286 + 86 * (len(bottom) - 1) if bottom else 132) + 64
+    pitch = max(450, max((math.ceil(face.getlength(e["label"])) + 230 for e in edges), default=450))
+    width = 380 + (len(ids) - 1) * pitch
+    if width > 2700:
+        return None
+    positions = {key: [190 + index * pitch, y] for index, key in enumerate(ordered)}
+    routes, labels = [], []
+    for i, e in enumerate(edges):
+        x1, x2 = positions[e["source"]][0], positions[e["target"]][0]
+        if x2 > x1:
+            points = [[x1 + 92, y], [x2 - 92, y]]
+            at = [(x1 + x2)/2, y - 60]
+            mode = "forward"
+        else:
+            above = i in top
+            side, sign = (top, -1) if above else (bottom, 1)
+            lane = y + sign * (220 + 86 * side.index(i))
+            points = [[x1 - 42, y + sign * 82], [x1 - 42, lane],
+                      [x2 + 42, lane], [x2 + 42, y + sign * 82]]
+            at = [(x1 + x2)/2, lane - 53 if above else lane + 14]
+            mode = "return"
+        routes.append({**copy.deepcopy(e), "members": [i], "points": points, "label_at": at,
+                       "mode": mode, "stroke_style": "solid", "bidirectional": False})
+        if e["label"]:
+            labels.append({"text": e["label"], "role": "transition", "source_edge_indices": [i], "at": at,
+                           "max_width": pitch - 184})
+    return {"width": width, "height": height, "positions": positions, "routes": routes,
+            "labels": labels, "initial_node_ids": initial, "radius": 92,
+            "reading_direction": "Forward progression with distinct conditional returns"}
+
+
 def _state_layout(spec, process=False):
     ids = [n["id"] for n in spec["nodes"]]
     initial = [n["id"] for n in spec["nodes"] if INITIAL.search(n.get("detail", ""))]
@@ -135,6 +195,11 @@ def _state_layout(spec, process=False):
         if process and edge_semantics.stroke(e)!="solid":continue
         if e["target"] != e["source"]:
             graph[e["source"]].append(e["target"])
+    if process:
+        targets = {target for successors in graph.values() for target in successors}
+        sources = [key for key in ids if key not in targets and graph[key]]
+        if len(sources) == 1:
+            start = sources[0]
     ranks, queue = {start: 0}, deque([start])
     while queue:
         node = queue.popleft()
@@ -144,6 +209,10 @@ def _state_layout(spec, process=False):
                 queue.append(target)
     for nid in ids:
         ranks.setdefault(nid, max(ranks.values(), default=0) + 1)
+    if not process:
+        alternative = _state_corridors(spec, ids, initial, ranks)
+        if alternative:
+            return alternative
     layers = defaultdict(list)
     for nid in ids:
         layers[ranks[nid]].append(nid)
@@ -213,7 +282,98 @@ def _state_layout(spec, process=False):
             "labels": labels, "height": height, "reading_direction": "state progression and separate conditional returns"}
 
 
-def _process_layout(spec):
+def _adjacent_lanes(spec, data, texts, sizes):
+    """If forward and return signals use the same neighbors, align their
+    ports across each gap. Each signal has its own uninterrupted track.
+    """
+    if not 2 <= len(sizes) <= 7 or spec["groups"]:
+        return None
+    order = sorted(data["positions"], key=lambda k: data["positions"][k][0])
+    ranks = {nid: i for i, nid in enumerate(order)}
+    pairs = [[] for _ in order[:-1]]
+    for route in data["routes"]:
+        i, j = ranks[route["source"]], ranks[route["target"]]
+        if abs(i - j) != 1:
+            return None
+        pairs[min(i, j)].append(route)
+    if any(not any(r["source"] == order[i] and r["stroke_style"] == "solid" for r in routes)
+           or len(routes) > 3 for i, routes in enumerate(pairs)):
+        return None
+    from .publication_render import font, wrap_text
+    face, small = font(32), font(27)
+    max_width = min(392, max(210, int(1050 / len(sizes))))
+    nodes = {n["id"]: n for n in spec["nodes"]}
+    boxes = {}
+    for key in order:
+        node = nodes[key]
+        name = wrap_text(node["label"], face, max_width - 36, max_lines=3)
+        if not name:
+            return None
+        detail = []
+        for item in texts[key]["source_detail"]:
+            detail_lines = wrap_text(item, small, max_width - 38, max_lines=4)
+            if not detail_lines:
+                return None
+            detail.extend(detail_lines)
+        boxes[key] = {**texts[key], "name_lines": name, "required_detail_lines": detail}
+    gaps = []
+    max_lines = 1
+    for routes in pairs:
+        gap = 140
+        for route in routes:
+            label = route["label"]
+            if label:
+                lines = wrap_text(label, small, 320 if len(order) <= 4 else 170, max_lines=3)
+                if not lines:
+                    return None
+                max_lines = max(max_lines, len(lines))
+                gap = max(gap, max(math.ceil(small.getlength(line)) + 54 for line in lines))
+        gaps.append(gap)
+    pitch = 66 + max_lines * 32
+    height = max(150, pitch * (max(map(len, pairs)) - 1) + 106,
+                 max(64 + len(box["name_lines"]) * 39 + len(box["required_detail_lines"]) * 34 for box in boxes.values()))
+    # Keep relative font size bounded. Don't silently squeeze a long chain.
+    width = 144 + sum(gaps) + len(order) * max_width
+    if width > 2620:
+        return None
+    mid = 96 + height / 2
+    x = 72 + max_width / 2
+    places = {}
+    labels = []
+    for i, key in enumerate(order):
+        places[key] = [x, mid]
+        if i == len(pairs):
+            break
+        routes = sorted(pairs[i], key=lambda r: (r["source"] != key, r["stroke_style"] == "dashed"))
+        for lane, route in enumerate(routes):
+            direction = route["source"] == key
+            y = mid + (lane - (len(routes) - 1) / 2) * pitch
+            left = x + max_width / 2
+            right = left + gaps[i]
+            points = [[left + 2, y], [right - 2, y]]
+            route["points"] = points if direction else points[::-1]
+            route["mode"] = "forward" if direction else "return"
+            label = route["label"]
+            offset = (1 if lane == len(routes) - 1 and lane else -1)
+            route["label_at"] = [(left + right) / 2, y + offset * (pitch / 2 - 3) - 18]
+            if label:
+                labels.append({"text": label, "role": "signal", "at": route["label_at"],
+                               "max_width": gaps[i] - 24, "source_edge_indices": route["members"]})
+        x += gaps[i] + max_width
+    return {**data, "positions": places, "width": width, "height": height + 192,
+            "sizes": {key: [max_width, height] for key in order}, "object_text": boxes,
+            "labels": labels, "initial_node_ids": [], "port_alignment": "parallel-adjacent",
+            "reading_direction": "Horizontal. Adjacent stages use separate straight tracks for payload and returns."}
+
+
+def adjacent_handback(spec):
+    """Use a dedicated port pair only if every path fits a neighboring gap."""
+    if spec["groups"] or not 2 <= len(spec["nodes"]) <= 7:
+        return None
+    return _process_layout(spec, adjacent_only=True)
+
+
+def _process_layout(spec, *, adjacent_only=False):
     data=_state_layout(spec,process=True)
     source={n["id"]:n for n in spec["nodes"]}
     from .publication_render import font,wrap_text
@@ -231,6 +391,9 @@ def _process_layout(spec):
             extra+=wrapped
         texts[nid]={"name_lines":name_lines,"required_detail_lines":extra,"source_detail":numeric}
         sizes[nid]=[maximum,max(84,24+len(name_lines)*39+len(extra)*34)]
+    aligned = _adjacent_lanes(spec, data, texts, sizes)
+    if aligned or adjacent_only:
+        return aligned
     # Reject a guide which cannot keep actual resource glyphs distinct. The
     # caller retains the complete source and chooses another perspective.
     boxes=[(nid,(p[0]-sizes[nid][0]/2,p[1]-sizes[nid][1]/2,p[0]+sizes[nid][0]/2,p[1]+sizes[nid][1]/2)) for nid,p in data["positions"].items()]
@@ -367,7 +530,7 @@ def build(spec, figure, settings):
             return None
         data.update(height=270+len(data["rows"])*108, positions={}, routes=[], labels=[], reading_direction="aligned named sample axis")
     elif grammar=="directed-process":
-        data=_process_layout(spec)
+        data=figure.pop("_lane_candidate", None) or _process_layout(spec)
         if data is None:return None
     else:
         data = _topology(spec)
@@ -390,6 +553,7 @@ def build(spec, figure, settings):
         labels += [{"text":text,"role":"reset-convention","source_field":"annotations"} for text in data["reset_notes"]]
     if grammar=="directed-process":
         labels += [{"text":text,"role":"parameter","source_node_ids":[nid]} for nid,record in data["object_text"].items() for text in record["source_detail"]]
+        labels += [{"text":g["label"],"role":"ownership","source_group":g["id"]} for g in data.get("boundaries", [])]
     if grammar == "sampled-timing":
         for row in data["rows"]:
             labels.extend({"text":value,"role":"sample","source_node_ids":[row["id"]],"sample_index":i} for i,value in enumerate(row["values"]))
@@ -397,7 +561,8 @@ def build(spec, figure, settings):
             "relations":[{**copy.deepcopy(e),"source_edge_index":i} for i,e in enumerate(spec["edges"])], **copy.deepcopy(data),
             "source_semantics_only":True,"actual_image_status":"not_reviewed"}
     layout = {"type":"behavioral","grammar":grammar,"width":WIDTH,"monochrome":settings.get("style")=="monochrome",**data,"macro_nodes":nodes,"macro_edges":edges}
-    return {"structure_layout":layout,"layout_scene":{"objects":nodes,"routes":data["routes"],"labels":labels,
+    return {"structure_layout":layout,"layout_scene":{"width":layout["width"],"height":layout["height"],
+               "objects":nodes,"routes":data["routes"],"labels":labels,
                "quality":{"routes_complete":len(data["routes"])==len(spec["edges"]),"semantic_scope_complete":True,"typography_measured":False,
                           "geometry_is_not_raster_acceptance":True}},"label_layout":{"labels":labels},"behavior_plan":plan,
             "macro_nodes":nodes,"macro_edges":edges,"layout_strategy":"semantic-guide","requires_layout_guide":True}
@@ -478,7 +643,7 @@ def render(result, figure):
     colors=result_palette(result)
     ink=colors["ink"];background=colors["background"]
     outline=boundary_color(colors,strong=True)
-    img=Image.new("RGB",(WIDTH,height),background)
+    img=Image.new("RGB",(layout.get("width",WIDTH),height),background)
     draw=ImageDraw.Draw(img)
     font=ImageFont.truetype(str(font_path()),32,layout_engine=ImageFont.Layout.BASIC)
     small=ImageFont.truetype(str(font_path()),27,layout_engine=ImageFont.Layout.BASIC)
@@ -492,10 +657,13 @@ def render(result, figure):
             else:line=candidate
         if line:lines.append(line)
         x,y=center
+        if erase and lines:
+            half = max(draw.textlength(line,font=face) for line in lines) / 2 + 4
+            reach = (len(lines) - 1) * (face.size + 4) / 2
+            draw.rectangle((x-half, y-reach-3, x+half, y+reach+face.size+6), fill=background)
         for i,line in enumerate(lines):
             w=draw.textlength(line,font=face)
             yy=y+(i-(len(lines)-1)/2)*(face.size+4)
-            if erase:draw.rectangle((x-w/2-4,yy-3,x+w/2+4,yy+face.size+4),fill=background)
             draw.text((x-w/2,yy),line,font=face,fill=ink)
     def arrow(points,dashed=False):
         if dashed:
@@ -524,28 +692,32 @@ def render(result, figure):
                     draw.line((x,y+50,x,y+4),fill=outline,width=2)
                     draw.polygon([(x,y+4),(x-5,y+14),(x+5,y+14)],fill=outline)
                 else:text_at(row["values"][col],[x,y+24],font,cell-12)
-        text_at("Values at named sample edges; inter-edge timing unspecified",[WIDTH/2,height-70],small,1500)
     else:
         if grammar=="state-machine" and layout.get("reset_notes"):
-            text_at(" ".join(layout["reset_notes"]),[WIDTH/2,70],small,1500)
+            text_at(" ".join(layout["reset_notes"]),[layout["width"]/2,52],small,layout["width"]-120)
+        for boundary in layout.get("boundaries", []):
+            draw.rectangle(tuple(boundary["box"]),outline=outline,width=2)
+            draw.text(tuple(boundary["heading"]),boundary["label"],font=font,fill=ink)
         for route in layout["routes"]:arrow(route["points"],route["stroke_style"]=="dashed")
         source={n["id"]:n for n in result["spec"]["nodes"]}
         for nid,(x,y) in layout["positions"].items():
             node=source[nid]
             fill=role_fill(node["kind"],colors)
             if grammar=="state-machine":
-                draw.ellipse((x-78,y-78,x+78,y+78),fill=fill,outline=ink,width=2)
-                text_at(node["label"],[x,y-18],font,138,False)
+                radius = layout.get("radius",78)
+                draw.ellipse((x-radius,y-radius,x+radius,y+radius),fill=fill,outline=ink,width=2)
+                text_at(node["label"],[x,y-32 if layout.get("state_outputs",{}).get(nid) else y-20],font,2*radius-16,False)
                 outputs=_state_outputs(node["detail"])
                 if outputs:text_at(", ".join(outputs),[x,y+25],small,140,False)
                 if nid in layout["initial_node_ids"]:
-                    arrow([[x-30,y+140],[x-14,y+76]])
+                    arrow([[x-30,y+140],[x-14,y+radius-2]])
                     draw.ellipse((x-38,y+139,x-26,y+151),fill=ink)
             elif grammar=="directed-process":
                 w,h=layout["sizes"][nid]
                 draw.rectangle((x-w/2,y-h/2,x+w/2,y+h/2),fill=fill,outline=ink,width=2)
                 record=layout["object_text"][nid]
-                yy=y-h/2+14
+                text_height = 39 * len(record["name_lines"]) + 34 * len(record["required_detail_lines"])
+                yy = y - text_height / 2
                 for line in record["name_lines"]:
                     text_at(line,[x,yy],font,w-16,False);yy+=39
                 for line in record["required_detail_lines"]:

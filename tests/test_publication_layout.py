@@ -222,7 +222,8 @@ class PublicationLayoutTests(unittest.TestCase):
         self.assertIsNone(publication_render.render({"spec": changed}, figure, labels_only=True))
 
     def test_optional_ink_header_has_white_common_entry_gutter(self):
-        from PIL import Image
+        from PIL import Image, ImageColor
+        from silicon_canvas import visual_style
         spec, figure = fixture()
         original = copy.deepcopy(spec)
         figure["design_contract"]["symbol_profile"] = "ink-header"
@@ -243,7 +244,7 @@ class PublicationLayoutTests(unittest.TestCase):
             self.assertLess(entry_y, min(c["box_px"]["y"] for c in measured["children"]))
         image = Image.open(io.BytesIO(publication_render.render({"spec": spec}, figure)))
         x, y = group["x"] * 1800, group["y"] * height
-        self.assertEqual(image.getpixel((round(x + 6), round(y + 6))), (38, 50, 56))
+        self.assertEqual(image.getpixel((round(x + 6), round(y + 6))), ImageColor.getrgb(visual_style.palette()["ink"]))
         self.assertEqual(image.getpixel((round(x + 50), round(y + measured["header_height"] + measured["entry_gutter_height"] / 2))), (255, 255, 255))
         self.assertCountEqual([i for route in plan["layout_scene"]["routes"] for i in route["members"]], range(14))
 

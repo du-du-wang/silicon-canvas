@@ -624,7 +624,7 @@ async def verify(command: Path, design_only: bool = False) -> dict:
                     assert render_review["review_task"]["representation"] == representation
                     assert render_review["review_task"]["semantic_contract"] == semantic
                     review_resource = json.loads((await client.read_resource(rendered["review_uri"])).contents[0].text)
-                    assert review_resource == render_review["review_task"]
+                    assert review_resource == {**render_review["review_task"], "history": [], "best_attempt": None}
                     render_cases.append({
                         "representation": representation,
                         "explanatory_mode": explanatory_mode,

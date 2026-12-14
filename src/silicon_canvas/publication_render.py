@@ -607,12 +607,13 @@ def render(result, figure, labels_only=False):
             draw.rectangle(box, fill=fill, outline=outline, width=2)
         header_height = measured.get("header_height", (len(measured["lines"]) + len(measured.get("detail_lines", []))) * measured["line_height"] + 22)
         header = box if not children else (box[0], box[1], box[2], box[1] + header_height)
+        ink_header = measured.get("ink_header")
         if children:
-            draw.rectangle(header, fill=palette["muted"])
+            draw.rectangle(header, fill=palette["ink" if ink_header else "muted"])
         if measured.get("entry_gutter_height", 0):
             draw.rectangle((box[0] + 2, header[3], box[2] - 2, header[3] + measured["entry_gutter_height"]), fill=palette["background"])
         displayed_lines = measured["lines"] + measured.get("detail_lines", [])
-        if not centered_lines(displayed_lines, header, main_face, measured["line_height"], palette["ink"]):
+        if not centered_lines(displayed_lines, header, main_face, measured["line_height"], palette["background" if ink_header else "ink"]):
             return None
         for child in children:
             source_child = next((n for n in current_spec["nodes"] if n["id"] == child["id"]), None)

@@ -275,7 +275,7 @@ def main():
             page.on("pageerror", lambda error: errors.append(type(error).__name__))
             page.on("request", lambda request: requests.append(request.url.split("?")[0]))
             page.goto(base, wait_until="networkidle")
-            assert page.title().startswith("Silicon Canvas")
+            assert page.title() == "看见架构，清晰呈现"
             page.evaluate("""async () => {
                 const {Compiler} = await import('./compiler.js');
                 window.verificationCompiler = new Compiler();

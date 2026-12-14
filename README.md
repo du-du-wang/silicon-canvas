@@ -53,7 +53,7 @@ codex plugin add silicon-canvas@silicon-canvas
 
 ### 下载发布包
 
-从 [v0.7.0 Release](https://github.com/du-du-wang/silicon-canvas/releases/latest) 获取安装包。Windows 用户可下载 `silicon-canvas-mcp-windows-x64.zip`，解压完整目录，无需另装 Python。按包内 `MCP-CONFIG.json` 配置宿主，将 command 替换为 `silicon-canvas-mcp.exe` 的绝对路径，并保留相邻的 `_internal` 目录。
+从 [GitHub Releases](https://github.com/du-du-wang/silicon-canvas/releases/latest) 获取已发布的安装包。要使用与主分支同步的功能，请安装 Codex 插件或从源码安装。Windows 用户可下载 `silicon-canvas-mcp-windows-x64.zip`，解压完整目录，无需另装 Python。按包内 `MCP-CONFIG.json` 配置宿主，将 command 替换为 `silicon-canvas-mcp.exe` 的绝对路径，并保留相邻的 `_internal` 目录。
 
 macOS、Linux 或需要 Python 环境的用户，可以使用 Release 中的 wheel 或从源码安装。
 
@@ -90,7 +90,9 @@ bash scripts/install-mcp.sh .
 
 也可以要求算法依赖、协议状态、周期交互、封装剖切或完整板卡产品展示，不必先选分类。需要时在描述里指定视角、背景、材质、配色和详略。
 
-使用流程是 **描述内容与用途 → Agent 调用 Silicon Canvas 安排绘图 → 图片工具生成 → 看图反馈、继续调整**。
+绘制前，Agent 会先想清楚读者该从图里看懂什么。比如解释双缓冲，两个阶段里的 A、B 保持原位，只让读写路径切换。讲越界补零时，把源和目标逐格对齐，就能看出哪些位置来自内存、哪些位置写入了零。
+
+生成后，Agent 先看成图能读出什么，再对照原始要求检查连线、数量、公式和版面。遇到局部问题会优先修正，保留较好的版本。
 
 看过图片后，可以直接告诉 Agent：“计算簇按两行排，突出共享缓存”“主路径再清楚一点”或“这张用于产品介绍，减少内部细节”。需要保留的内容、想改变的地方，都可以用平常的话说明。
 

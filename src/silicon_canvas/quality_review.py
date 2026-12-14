@@ -5,6 +5,15 @@ from . import publication_brief
 
 
 def build(spec, figure, source_hash):
+    if figure.get("visual_explanation"):
+        return {"figure_id": figure["id"], "source_hash": source_hash, "status": "not_reviewed",
+                "representation": "diagram", "scope": "registered spatial or comparative explanation",
+                "source_scope": figure["source_edge_indices"], "source_objects": figure["macro_nodes"],
+                "expected_connections": figure["macro_edges"], "reader_intent": figure["reader_intent"],
+                "required_verbatim_labels": figure.get("required_verbatim_labels", []),
+                "prompt": "Read the actual positions before checking the source. Check bounds, correspondence, "
+                          "what changes between views, counts, units and absent versus zero values. "
+                          "Report observed evidence for each source check. Correct words alone are insufficient."}
     if figure.get("behavior_plan"):
         semantic=figure["behavior_plan"]
         actual_scope=figure.get("projection_diagnostics",{}).get("actual_scope",{})

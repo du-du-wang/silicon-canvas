@@ -61,36 +61,36 @@ Windows 可用 `-InstallDir`、`-Python` 覆盖安装位置与解释器；macOS/
 
 ## Agent 调用流程
 
-默认流程不需要额外语义 API Key，但宿主仍需具备可用的模型与图片工具：
+宿主模型负责理解描述和看图，宿主的 Image Gen 负责生成与编辑。默认流程不需要单独配置语义模型。
 
-1. 调用 `silicon_prepare(description, settings)`，读取返回的语义要求和 `preparation_id`。
-2. 宿主模型整理完整 `spec`，保留用户事实、原文证据、假设与视觉意图。
-3. 调用 `silicon_compile(spec, preparation_id)`，取得提示词、参考角色、视图和 `artifact_id`。准备阶段的设置具有权威性，不在同一次编译中另传冲突的描述或设置。
-4. 用返回的 `prompt`（紧凑生图提示词，约 2–3 KB）和 `canvas` 画幅，按 `guide_role`、`guide_optional` 使用 ImageGen。完整规则契约在 `contract_uri`，用于审图，不直接发给生图模型。
-5. 进入审图回路（见下节），直到返回 `accept` 或 `stop`。
-6. 用户有修改意见时，带 `previous_artifact_id` 和 `feedback` 重新准备与编译；使用 `silicon_export` 保存绘图包。
+1. 把用户的原话交给 `silicon_prepare(description)`。用户指定形式、画幅或配色时再传 `settings`。中文描述也默认生成英文图中文字，原始证据保留原文。
+2. 宿主按返回的语义要求，在同一次回复里整理 `spec` 和其中的 `story`。先明确读者最想了解什么，再给每项关键事实找一个能在图中看到的依据。单元、数量和连接来自源规格。假设单列，不要求用户填写这些字段。
+3. 调用 `silicon_compile(spec, preparation_id)`，使用返回的 `prompt`、`canvas` 和参考图角色。用 `artifact_id` 串起后续步骤。长版 `contract_uri` 留作核对。
+4. 生成图片后检查实际结果。收到用户反馈时，用 `previous_artifact_id` 和 `feedback` 重新准备并编译。需要交接文件时调用 `silicon_export`。
 
 ### 审图回路
 
-AI 生图很难一次画对技术图，所以每张图都走同一个回路：
+1. 调用 `silicon_review_image(artifact_id, image_path)`，也可传 `image_base64`。工具保存本次成图，测量画幅、留白、配色等，返回 `attempt`、盲读说明和独立的源事实检查项。
+2. 只把图和 `cold_read` 交给没看过需求的新上下文。条件有限时，先只看图写完观察再回读需求。记录第一眼读出的结论、实际文字、箭头、分组和疑点，按六个维度评价画面。按需数矩阵的行列、逐格转录、逐视图追踪端点。保留看错或看不清的地方。
+3. 宿主回到原始需求，逐条查看 `source_checks`。以检查项 ID 为键填写 `evidence`，每项含 `status`（`pass`、`fail` 或 `unclear`）、实际观察到的 `evidence` 和可选的 `fix`。例如「源端实线在第四格结束，后两格为空，目标端这两格各有一个 0」。若原文要求左右并排，检查两个阶段的实际位置。
+4. 调用 `silicon_submit_review(artifact_id, attempt, cold_read, aesthetic, evidence=...)`。其他问题可写入 `host_findings`，仅涉及美观的建议标为 `technical: false`。
 
-1. `silicon_review_image(artifact_id, image_path)`：只读取给定的 PNG/JPEG/WebP（也可传 `image_base64`），存一份为本轮尝试，测量画面占用率、留白、比例、配色和是否与上一轮几乎相同，并返回**冷读任务**。冷读任务不含任何源事实。
-2. 冷读：最好把图片和冷读说明交给一个没看过需求的新上下文（子 Agent 或单独的模型调用）；做不到时，先只看图写完冷读，再回看需求。冷读如实转写文字、箭头起止、分组，并按审美量表打分。
-3. `silicon_submit_review(artifact_id, attempt, cold_read, aesthetic)`：服务把冷读与生图提示词里的同一份内容清单机械比对，找出缺失、拼错或多出的文字，缺失、反向或多余的箭头，以及时序值错误；结合客观测量和审美分给出决策：
-   - `accept`：技术无差异且审美各项不低于 4（或已做过一轮润色且总体合格）。
-   - `edit`：接近正确，返回只列具体改动的短编辑提示词，对本轮图片做编辑。技术正确但审美未达标时也会先润色一轮。
-   - `regenerate`：结构差异太多、连续两次编辑未收敛或构图需要重来，返回生图提示词并附上要避免的问题。
-   - `stop`：达到尝试上限（默认 4），返回得分最高的一轮和剩余问题。
-4. 每轮都记录在产物目录的 `<figure>.loop.json`，`best_attempt` 指向得分最高的图片。
+| 返回动作 | 宿主接下来做什么 |
+| --- | --- |
+| `inspect` | 按 `pending_checks` 查看同一张图，保留原盲读，补齐全部观察后用同一编号再提交。无需生图。 |
+| `edit` | 用 `decision.prompt` 局部编辑本轮位图，回到第 1 步。 |
+| `regenerate` | 按返回的新提示词和 `image_inputs` 重新生成，再检查新图。 |
+| `accept` | 交付 `best_attempt.image_path`。先保技术正确，再比较画面质量，较早的版本也可能入选。 |
+| `stop` | 已到上限，默认最多 4 张。交付最佳可用图并说明尚未解决的差异。 |
 
-`silicon_prepare_review` 仍可返回完整的源事实审查清单，用于人工或宿主补充检查。
+通过 `review_uri` 可以查看各轮读图、源事实观察和选择记录。`document_viewport` 只建议在文档中取景的范围，保留原始位图。`silicon_prepare_review` 可单独取回完整检查清单。
 
 ### 正确使用参考图
 
 | 当前视图 | ImageGen 输入 |
 | --- | --- |
 | 工程图，`guide_role: target_structure` | 使用工具原样提示词及对应结构底稿，约束模块归属、标签、端点与方向。若必需底稿不可用，应先调整范围并重新编译，不能宣称已有受控工程结果。 |
-| 算法依赖图，存在 `algorithm_flow_plan` | 按工具提示词与张量／算子计划生成；不需要硬件结构底稿。这与必需底稿生成失败是不同情况。 |
+| 算法、位置映射和多阶段对照，`guide_role: null` | 直接使用提示词。核对张量形状、位置对应或各阶段各自的连接。 |
 | 产品渲染或空间插画，`guide_role: composition_reference` | 提示词本身足够使用；取景参考仅按需附上，不提供实测几何、物理数量或布线依据。 |
 
 每张图的 `figure_strategy` 记录阅读问题、表现形式、可见范围和规划限制。先检查它是否回答当前问题，再生成图片。布局预检和策略记录不能替代对实际位图的审查。

@@ -89,7 +89,11 @@ def _components(ids, edges):
 def _reading(category, figure, ids, incoming, outgoing, cycles):
     grammar = figure.get("design_contract", {}).get("grammar", category)
     explanation = figure.get("render_brief", {}).get("explanation_plan", {})
-    if explanation:
+    if figure.get("visual_explanation"):
+        kind = figure["reader_intent"]["form"]
+        question = figure["reader_intent"]["question"]
+        convention = figure["reader_intent"]["encoding"]
+    elif explanation:
         kind = explanation.get("mode", "product-explanation")
         question = explanation.get("reading_question", "What should the supplied product illustration explain?")
         convention = "Use the selected explanatory scope and a coherent camera/composition; factual roles and membership remain source-backed while appearance and logical placement are conceptual."
@@ -129,7 +133,7 @@ def _reading(category, figure, ids, incoming, outgoing, cycles):
         kind = "fork-join-return" if cycles or any(value > 1 for value in incoming.values()) or any(value > 1 for value in outgoing.values()) else "source-transform-sink"
         question = "How do the supplied inputs reach their transformations and leave through outputs or returns?"
         convention = "Keep independent producer paths and joins traceable and place supplied returns in a separate corridor. Preserve the same resource at both ends of a return instead of duplicating it for a tidy row."
-    supplied = explanation.get("reading_question") or figure.get("design_contract", {}).get("question", "")
+    supplied = figure.get("reader_intent", {}).get("question") or explanation.get("reading_question") or figure.get("design_contract", {}).get("question", "")
     generic = {"What behavior, dependency, or interaction should the reader understand?", "How do the selected source relationships operate?"}
     return {"kind": kind, "grammar": grammar, "reading_question": supplied if supplied and supplied not in generic else question,
             "convention": convention, "entry_nodes": [nid for nid in ids if not incoming[nid]],
@@ -271,7 +275,7 @@ def build(spec, figure, settings=None):
                 "hierarchy": "resource/operand names, then exact notation, then quiet ownership/context",
                 "label_economy": "Name once on each visible object; preserve exact predicates, quantities and expressions. Optional explanations belong in caption; never replace mathematical meaning with a decorative icon.",
                 "overflow_policy": "Wrap or recompose/split the reading task before reducing the established document type scale."},
-            "composition_action": {"status": "recompose" if pressure else "planned" if figure.get("structure_layout") or figure.get("algorithm_flow_plan") or figure.get("render_brief") else "uncontrolled",
+            "composition_action": {"status": "recompose" if pressure else "planned" if figure.get("structure_layout") or figure.get("algorithm_flow_plan") or figure.get("visual_explanation") or figure.get("render_brief") else "uncontrolled",
                 "geometry_controlled": bool(figure.get("requires_layout_guide") and figure.get("structure_layout")),
                 "typography_measured": bool(layout.get("typography") and layout.get("symbol_metrics")),
                 "reasons": pressure, "source_backed_perspectives": perspectives,
@@ -343,7 +347,7 @@ def figure_strategy(spec, figure):
     explanation = figure.get("render_brief", {}).get("explanation_plan", {})
     algorithm = figure.get("algorithm_flow_plan", {})
     semantic = figure.get("behavior_plan", {})
-    purpose = explanation.get("reading_question") or design["reading_question"]
+    purpose = figure.get("reader_intent", {}).get("question") or explanation.get("reading_question") or design["reading_question"]
     how = design["reading_strategy"]["convention"]
     if explanation:
         scope_lines = explanation.get("visible_summary", [])

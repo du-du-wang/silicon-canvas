@@ -161,7 +161,7 @@ def _apply_projection(art, composition, projection, frontal, settings):
 
 
 def _art_direction(text, representation, settings, palette, required_labels, subject_kind, mode="hero"):
-    dark, no_dark = _visual_cue(text, r"dark\s*(?:background|studio)|黑底|深色背景|暗色背景|黑色背景")
+    dark, no_dark = _visual_cue(text, r"(?:dark|graphite|charcoal|black|midnight)(?:\s+(?:gray|grey|graphite|slate|blue))?\s*(?:background|studio|field|backdrop)|黑底|(?:深|暗|黑|炭|石墨)(?:色|灰|石墨|灰色)?(?:背景|底色|底)")
     light, no_light = _visual_cue(text, r"white\s*(?:background|studio)|light\s*(?:background|studio)|白底|白色背景|浅色背景")
     transparent, no_transparent = _visual_cue(text, r"transparent\s*(?:background|canvas)|透明背景|透明底")
     top, no_top = _visual_cue(text, r"top[ -]?down|overhead|俯视|顶视")
@@ -591,7 +591,7 @@ def _prompt(brief, spec):
     if mode != "hero":
         lines.append(composition["repetition_policy"] + (" " + composition["annotation_policy"] if not visible["no_optional_text"] else " Keep source object counts and selected relationships while omitting text and identification leaders."))
     if not visible["no_optional_text"]:
-        lines.append("Keep the source title in the external caption unless the user explicitly requires it inside the image; in that case use one small quiet heading, subordinate to the objects. Do not add a large title banner, marketing subtitle, slogan, tagline or a default 'Functional concept' badge. Detailed assumptions and appearance limitations belong in the separate caption, outside the image.")
+        lines.append("Keep the source title in the external caption unless the user explicitly requires it inside the image. In that case use one small quiet heading, subordinate to the objects. Do not add a marketing subtitle, slogan, tagline or a default 'Functional concept' badge. Detailed assumptions and appearance limitations belong in the separate caption, outside the image.")
     if mode == "hero":
         plan = brief["subject"]["plan"]
         object_ids = list(nodes) if plan["scale"] in {"rack", "server", "system"} else plan["source_physical_part_ids"]
@@ -623,7 +623,7 @@ def _prompt(brief, spec):
     if visible["interface_symbols"]:
         lines.append("Source interface families: " + "; ".join(item["source_label"] + " (" + item["label"] + ")" for item in visible["interface_symbols"]) + (". These are source-role constraints only; do not print protocol captions or lettering." if visible["no_optional_text"] else ". A concise protocol caption or small neutral interface glyph is sufficient.") + " A protocol does not authorize inventing cameras, robots, watches or other application products; depict those only if explicitly supplied as source roles. Actual connector shapes and pinouts are unspecified.")
     if visible["relationships"]:
-        lines.append("Closed selected relationship list, not a text panel or legend: draw only these selected source-backed interface links. Unlisted internal paths remain outside this image even when mentioned in the source-request history.")
+        lines.append("Closed selected relationship list. Routing instructions, not a text panel or legend. Draw only the listed interface links. Unlisted internal paths remain outside this image.")
         drawn_pairs = set()
         for relation in visible["relationships"]:
             directed = relation["directionality"] == "source-directed"

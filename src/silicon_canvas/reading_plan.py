@@ -13,6 +13,7 @@ import json
 import re
 
 from . import scene_profiles
+from . import reader_intent
 from . import edge_semantics
 from . import render_brief
 from . import algorithm_flow
@@ -590,7 +591,7 @@ def _payload_focus(description):
     return scene_profiles.visual_cue(description, pattern)[0]
 
 
-def build(spec, settings, legacy_plan, description=""):
+def build(spec, settings, legacy_plan, description="", intent=None):
     """Plan primary illustrations before physical composition; keep exact annex."""
     language = settings.get("language", "en")
     old = copy.deepcopy(legacy_plan)
@@ -601,12 +602,16 @@ def build(spec, settings, legacy_plan, description=""):
     profile = scene_profiles.PROFILES.get(scene)
     behavioral = spec["category"] in {"algorithm", "fsm", "timing", "pipeline"}
     representation = settings.get("resolved_representation") or scene_profiles.resolve_representation(settings, spec=spec)["id"]
+    intent = intent or reader_intent.plan(spec, settings, description)
     if representation == "diagram" and spec["category"] in {"fsm", "timing", "memory", "pipeline"}:
         # Specialized behavior grammars are independent of palette or product
         # scene. The module is loaded only for its applicable content families.
         from . import behavior_guide
         primary = behavior_guide.primary(spec, language)
-    if representation == "diagram" and algorithm_flow.applicable(spec):
+    if (representation == "diagram" and intent["form"] in {"mapping", "comparison", "spatial", "sequence"}
+            and not (primary and spec["category"] in {"timing", "fsm"})):
+        primary = reader_intent.visual_primary(spec, intent)
+    elif representation == "diagram" and algorithm_flow.applicable(spec):
         primary = algorithm_flow.primary(spec, language)
     elif primary is not None:
         pass
@@ -639,9 +644,18 @@ def build(spec, settings, legacy_plan, description=""):
                                      preserve_payload=scene == "system" and _payload_focus(description))
     elif spec["category"] in {"microarchitecture", "dataflow"}:
         primary = _execution_main(spec, language)
+    if representation == "diagram":
+        # A native exact overview can already show both directions and preserve
+        # measured ownership. Do not downgrade it to a synthetic process view.
+        existing = figures[0] if figures and not figures[0].get("abstract") else None
+        native = (not primary and existing and intent["form"] != "network"
+                  and set(intent["focus"]) <= set(existing["node_ids"])
+                  and set(intent["links"]) <= set(existing["edge_indices"]))
+        if not native:
+            primary = reader_intent.protect_scope(spec, intent, primary)
     if primary:
         companions = [f for f in figures if not f.get("abstract")]
-        if primary.get("semantic_grammar"):
+        if primary.get("semantic_grammar") and not primary.get("abstract"):
             # The semantic main view already carries the exact full scope.
             # A duplicate legacy overview adds no reader question and can
             # discard self-loops in its historical group projection.
@@ -690,6 +704,11 @@ def build(spec, settings, legacy_plan, description=""):
                 contract.update(visual_language=scene_profiles.REPRESENTATIONS[representation]["visual_language"],
                                 granularity="whole product; selective context and exact technical companions",
                                 annex_policy="Engineering internals are retained in separate technical diagrams; a product surface is not a logical graph.")
+    for f in figures:
+        if f["primary"]:
+            f["reader_intent"] = copy.deepcopy(intent)
+            if intent["question"]:
+                f["design_contract"]["question"] = intent["question"]
     if settings.get("style", "paper") in {"paper", "monochrome"}:
         for f in figures:
             f["design_contract"]["symbol_profile"] = "ink-header" if settings.get("style") == "monochrome" else "plain"

@@ -11,7 +11,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
 
-from . import __version__, bundle, engine, feedback_loop, generation_prompt, layout_guide, provider, reading_plan, service
+from . import __version__, bundle, engine, feedback_loop, generation_prompt, layout_guide, provider, reading_plan, service, visual_evidence
 from .artifact_store import ArtifactStore
 
 MAX_INPUT_BYTES = 2 * 1024 * 1024
@@ -34,13 +34,13 @@ def create_server(directory: Path | None = None) -> MCPServer:
         instructions=(
             "Create chip architecture, datapath and control Image Gen briefs. "
             "Default workflow: silicon_prepare(description), use the returned semantic messages to create the JSON spec with your own model, then silicon_compile(spec, preparation_id). "
-            "No extra API key is needed for that workflow. Choose the medium and explanatory scope from the user's intent: material product rendering, functional/spatial illustration, or exact engineering notation. Rendered functional regions, schematic external resources and interfaces can explain architecture without asserting a measured physical layout. A cover hero may prioritize exterior; a system explanation must convey useful structure. Diagrams use the exact prompt and target guide. "
+            "No extra API key is needed for that workflow. Choose the medium and explanatory scope from the user's intent: material product rendering, functional/spatial illustration, or exact engineering notation. Rendered functional regions, schematic external resources and interfaces can explain architecture without asserting a measured physical layout. A cover hero may prioritize exterior; a system explanation must convey useful structure. Use the returned prompt. Attach the guide for target_structure. A null guide_role means a prompt-only illustration. "
             "New artwork uses English when language is omitted or auto, including for Chinese descriptions; source evidence keeps its original language. Explicit saved zh settings remain supported for historical projects and their revisions. "
             "silicon_generate optionally uses a separately configured semantic provider. "
             "After Image Gen, run the review loop: silicon_review_image(artifact_id, image_path) measures the image and returns a blind cold-read task; "
-            "do the cold read without consulting the request (ideally in a fresh context), then silicon_submit_review returns the differences and an accept/edit/regenerate/stop decision with the next prompt. "
+            "read the image without the request in a fresh context. Separately check source_checks against the image. Call silicon_submit_review with cold_read, aesthetic and evidence. An inspect decision requests missing observations on the SAME attempt. "
             "Repeat until accept or stop. silicon_prepare_review returns the full spec-aware review checklist. "
-            "Use artifact handles returned by tools; this server never reads arbitrary user-supplied paths."
+            "Use the returned artifact handles and supply only the generated image for review."
         ),
     )
 
@@ -83,8 +83,10 @@ def create_server(directory: Path | None = None) -> MCPServer:
             "figure_strategy": selected.get("figure_strategy"),
             "explanation_plan": selected.get("render_brief", {}).get("explanation_plan"),
             "generation_steps": selected.get("generation_steps", []),
-            "guide_role": None if selected.get("algorithm_flow_plan") else "composition_reference" if selected.get("representation") in {"product_render", "system_illustration"} else "target_structure",
-            "guide_optional": bool(selected.get("algorithm_flow_plan")) or selected.get("representation") in {"product_render", "system_illustration"},
+            "reader_intent": selected.get("reader_intent"),
+            "generation_family": selected.get("generation_family"),
+            "guide_role": None if selected.get("algorithm_flow_plan") or selected.get("visual_explanation") else "composition_reference" if selected.get("representation") in {"product_render", "system_illustration"} else "target_structure",
+            "guide_optional": bool(selected.get("algorithm_flow_plan") or selected.get("visual_explanation")) or selected.get("representation") in {"product_render", "system_illustration"},
             "selected_figure_id": selected_id,
             "figures": [{"id": item["id"], "title": item["title"], "primary": item.get("primary", False), "technical_annex": item.get("technical_annex", False), "brief_uri": store.uri(artifact_id, "figures/" + item["id"] + "/brief.json")} for item in result.get("figures", [])],
             "prompt": selected.get("generation_prompt", selected["prompt"]),
@@ -103,11 +105,14 @@ def create_server(directory: Path | None = None) -> MCPServer:
             "result_uri": store.uri(artifact_id, "result.json"),
             "review_uri": store.uri(artifact_id, "figures/" + selected_id + "/review.json"),
             "review_status": "not_reviewed",
-            "next_step": "Use Image Gen with the selected prompt and target guide. Review the actual image using silicon_prepare_review; preflight does not certify it.",
+            "next_step": "Use Image Gen with the selected prompt and target guide. Preflight does not certify the actual image.",
         }
         if selected.get("algorithm_flow_plan"):
             data["preflight"]["meaning"] = "Source-backed mathematical roles and dependency placement only. This algorithm view intentionally has no hardware target guide; the actual Image Gen bitmap has not been reviewed."
-            data["next_step"] = "Use Image Gen with the selected algorithm prompt alone. Follow algorithm_flow_plan for distinct operands, tensor/operator shapes, branches, source cycles and residency. No hardware target guide is required. Review the actual bitmap using silicon_prepare_review."
+            data["next_step"] = "Use Image Gen with the selected algorithm prompt alone. Follow algorithm_flow_plan for distinct operands, tensor/operator shapes, branches, source cycles and residency. No hardware target guide is required."
+        elif selected.get("visual_explanation"):
+            data["preflight"]["meaning"] = "Registered positions and views are encoded in the text. Verify the actual correspondence after generation."
+            data["next_step"] = "Use the prompt alone. Match the visible extent, positions and changes to reader_intent."
         elif data["guide_optional"]:
             data["preflight"]["meaning"] = "Art-direction and source/assumption contract only. The optional framing guide is not CAD geometry or proof of a manufactured product. Review the actual Image Gen render."
             data["next_step"] = "Use the complete render prompt with Image Gen, following explanation_plan for functional regions, context and relationships. The optional composition reference only suggests framing. Review clarity, source-backed visible structure and aesthetic quality in the actual image."
@@ -116,7 +121,7 @@ def create_server(directory: Path | None = None) -> MCPServer:
         elif not guide_uri:
             data["next_step"] = "This engineering view has no available controlled target guide. Inspect figure_strategy.limitations and preflight diagnostics, recompose the scope, then compile again before using the new prompt and guide with Image Gen. The current compilation has not certified an actual image."
         data["next_step"] += (" Then run the review loop: silicon_review_image(artifact_id, image_path) -> blind cold read -> "
-                              "silicon_submit_review(...), and follow its decision until it returns accept or stop.")
+                              "inspect source_checks separately -> silicon_submit_review(..., evidence=...), and follow its decision until accept or stop.")
         content = [TextContent(type="text", text=json.dumps(data, ensure_ascii=False))]
         if guide_uri:
             content.append(ImageContent(type="image", data=base64.b64encode(guide_path.read_bytes()).decode("ascii"), mime_type="image/png"))
@@ -130,10 +135,15 @@ def create_server(directory: Path | None = None) -> MCPServer:
         """Prepare the technical source and visual intent without an API key or external request. representation defaults to auto: product_render for commercial product CGI, system_illustration for spatial explanations, diagram for exact engineering figures. scene independently selects concept/system/flow/detail scope; style selects accent palette. Natural-language notes control camera, material, lighting, background and composition. Keep logical capabilities separate from supplied physical facts and illustrative appearance."""
         try:
             _bounded([description, settings, feedback])
-            payload = {"scene": "auto", "representation": "auto", **(settings or {}), "description": description, "feedback": feedback, "lock_structure": lock_structure}
+            # The zero-configuration host path selects appearance in the same
+            # semantic call. Explicit settings dictionaries retain their API.
+            options = {"style": "auto", "density": "auto"} if settings is None else settings
+            payload = {"scene": "auto", "representation": "auto", **options, "description": description, "feedback": feedback, "lock_structure": lock_structure}
             if previous_artifact_id:
                 payload["previous"] = store.read(previous_artifact_id, "compiled")
             messages, context = engine.prepare_request(payload)
+            if settings is None and context.get("automatic_visual_fields"):
+                context["implicit_visual_defaults"] = True
             preparation_id = store.create("prepared", {"context": context})
             return {"preparation_id": preparation_id, "messages": messages, "next_tool": "silicon_compile", "instructions": "Create one JSON spec obeying these messages, then call silicon_compile(spec, preparation_id). Preserve assumptions and exact technical facts. No additional API key is needed."}
         except ValueError as error:
@@ -153,6 +163,12 @@ def create_server(directory: Path | None = None) -> MCPServer:
                 if len(figure_id) > 80:
                     raise ValueError("Figure ID exceeds 80 characters.")
                 context["figure_id"] = figure_id.strip()
+                if context.pop("implicit_visual_defaults", False) and "visual_settings" not in spec:
+                    # Support a host resubmitting a specification from before
+                    # automatic art direction. Explicit auto requests stay strict.
+                    from . import auto_settings
+                    context.pop("automatic_visual_fields", None)
+                    context["settings"] = auto_settings.local_resolution(context["settings"], engine.VISUAL_CHOICES)
                 result = engine.finish_request(spec, context)
             else:
                 result = engine.compile_manual({"spec": spec, "settings": settings or {}, "description": description, "figure_id": figure_id})
@@ -206,7 +222,7 @@ def create_server(directory: Path | None = None) -> MCPServer:
             result = store.read(artifact_id, "compiled")
             selected = figure(result, figure_id)
             review = copy.deepcopy(selected.get("review_task", {}))
-            return {"artifact_id": artifact_id, "figure_id": selected["id"], "status": "not_reviewed", "review_task": review, "instructions": "Inspect the actual generated bitmap with your host's image capability and this source-grounded manifest. Report technical correctness, reading structure and document-size appearance separately. This tool has prepared evidence only."}
+            return {"artifact_id": artifact_id, "figure_id": selected["id"], "status": loop_record(artifact_id, selected["id"])["status"], "review_task": review, "instructions": "Inspect the actual generated bitmap with your host's image capability and this source-grounded manifest. Report technical correctness, reading structure and document-size appearance separately. This tool has prepared evidence only."}
         except ValueError as error:
             raise ToolError(str(error)) from None
 
@@ -260,6 +276,8 @@ def create_server(directory: Path | None = None) -> MCPServer:
             checks = feedback_loop.inspect_image(image, expected_aspect=expected, target_width_mm=width_mm,
                                                  flat_figure=content["family"] != "render",
                                                  previous_hashes=[a.get("metrics", {}).get("dhash", "") for a in record["attempts"]])
+            if record["attempts"] and record["attempts"][-1].get("status") == "awaiting_cold_read":
+                raise ValueError("Review the existing attempt before starting another image. Reuse its attempt number.")
             number = len(record["attempts"]) + 1
             name = f"{fid}.attempt-{number}.{extension}"
             stored = store.write(artifact_id, name, data)
@@ -269,8 +287,10 @@ def create_server(directory: Path | None = None) -> MCPServer:
             task = feedback_loop.cold_read_task(content["family"])
             return {"artifact_id": artifact_id, "figure_id": fid, "attempt": number, "stored_image_path": str(stored),
                     "objective": checks, "cold_read": task,
+                    "source_checks": selected.get("source_checks", []),
                     "next_tool": "silicon_submit_review",
-                    "instructions": "Look at the image and do the cold read now, without consulting the request or plan. Score the aesthetic rubric from the image. Then call silicon_submit_review(artifact_id, attempt, cold_read, aesthetic). You may add spec-aware host_findings after the cold read."}
+                    "instructions": "Pass only the bitmap and cold_read to an independent reader. Afterwards the host inspects source_checks. "
+                                    "Submit evidence keyed by id, each {status: pass|fail|unclear, evidence: a concrete observation, fix: optional correction}."}
         except ValueError as error:
             raise ToolError(str(error)) from None
         except OSError:
@@ -278,10 +298,11 @@ def create_server(directory: Path | None = None) -> MCPServer:
 
     @mcp.tool(annotations=closed_write)
     def silicon_submit_review(artifact_id: str, attempt: int, cold_read: dict[str, Any], aesthetic: dict[str, Any], figure_id: str = "",
-                              host_findings: list[dict[str, Any]] | None = None, max_attempts: int = feedback_loop.DEFAULT_MAX_ATTEMPTS) -> dict[str, Any]:
-        """Compare a blind cold read with the figure plan and decide the next step. Returns differences (missing/misspelled/extra text, missing/reversed/extra arrows, timing values), the aesthetic result, and a decision: accept, edit (with a short edit prompt for this attempt's image), regenerate (generation prompt plus the problems to avoid) or stop (attempt limit; returns the best attempt). host_findings: optional [{issue, technical}] the host noticed after the cold read."""
+                              host_findings: list[dict[str, Any]] | None = None, max_attempts: int = feedback_loop.DEFAULT_MAX_ATTEMPTS,
+                              evidence: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Compare an independent bitmap reading and separate source checks. Provide evidence keyed by check id with status (pass, fail or unclear), concrete evidence text and optional fix. On inspect, submit again for this same attempt. On edit or regenerate follow decision.prompt and image_inputs. On accept or stop use best_attempt and its remaining issues."""
         try:
-            _bounded([cold_read, aesthetic, host_findings])
+            _bounded([cold_read, aesthetic, host_findings, evidence])
             if not 1 <= max_attempts <= 10:
                 raise ValueError("max_attempts must be between 1 and 10.")
             result = store.read(artifact_id, "compiled")
@@ -291,18 +312,32 @@ def create_server(directory: Path | None = None) -> MCPServer:
             if not 1 <= attempt <= len(record["attempts"]):
                 raise ValueError("Unknown attempt. Call silicon_review_image first.")
             entry = record["attempts"][attempt - 1]
+            if attempt != len(record["attempts"]) or entry.get("status") != "awaiting_cold_read":
+                raise ValueError("Only the pending attempt can be reviewed. Earlier decisions are already recorded.")
             content = generation_prompt.figure_content(selected, result["spec"])
             comparison = feedback_loop.compare(content, generation_prompt.allowed_text(content, result["spec"]), cold_read)
             rubric = feedback_loop.aesthetic_check(aesthetic)
+            checks = visual_evidence.review_checks(selected.get("source_checks", []), content, comparison)
+            if any(c["id"] == "reading" for c in checks) and not comparison["cold_summary"].strip():
+                raise ValueError("Include the independent reader's takeaway in cold_read.summary. Reuse the same attempt.")
+            pending, differences = visual_evidence.inspect(checks, evidence)
+            if pending:
+                return {"artifact_id": artifact_id, "figure_id": fid, "attempt": attempt, "review_status": "in_review",
+                        "decision": {"action": "inspect", "reason": "Source evidence is still missing. Keep this bitmap.",
+                                     "attempt": attempt, "technically_correct": False, "prompt": "", "change_list": []},
+                        "pending_checks": pending, "differences": comparison["issues"] + differences,
+                        "next_step": "Observe each pending fact on this image. Submit the same attempt with the complete evidence mapping."}
+            comparison["issues"].extend(differences)
+            comparison["counts"]["major"] += len(differences)
             history = [a for a in record["attempts"][:attempt - 1] if a.get("decision")]
             decision = feedback_loop.decide(comparison, rubric, entry["objective_issues"], history,
                                             generation_prompt=selected.get("generation_prompt", selected["prompt"]),
                                             max_attempts=max_attempts, host_findings=host_findings)
             score = feedback_loop.attempt_score(comparison, rubric, entry["objective_issues"], host_findings)
             entry.update(status="reviewed", comparison=comparison, aesthetic=rubric, decision=decision, score=score,
-                         host_findings=host_findings or [])
-            reviewed = [a for a in record["attempts"] if a.get("score") is not None]
-            best = max(reviewed, key=lambda a: (a.get("decision", {}).get("technically_correct", False), a["score"]))
+                         cold_read=cold_read, source_evidence=evidence or {}, host_findings=host_findings or [])
+            best = feedback_loop.best_attempt(record["attempts"])
+            remaining = [*best["comparison"]["issues"], *best["host_findings"], *best["aesthetic"]["issues"], *best["objective_issues"]]
             record["best_attempt"] = best["attempt"]
             record["status"] = {"accept": "accepted", "stop": "stopped"}.get(decision["action"], "in_review")
             save_loop(artifact_id, fid, record)
@@ -313,10 +348,12 @@ def create_server(directory: Path | None = None) -> MCPServer:
                     "decision": decision, "image_inputs": inputs.get(decision["action"]),
                     "differences": comparison["issues"], "counts": comparison["counts"],
                     "reading_check": {"cold_summary": comparison["cold_summary"],
-                                      "intended_question": selected.get("diagram_design", {}).get("reading_question") or selected.get("title", ""),
-                                      "note": "If the cold summary misses the intended point, treat it as a hierarchy problem and add it as a host finding next time."},
+                                      "intended_question": selected.get("reader_intent", {}).get("question") or selected.get("diagram_design", {}).get("reading_question") or selected.get("title", ""),
+                                      "assessment": (evidence or {}).get("reading"), "unclear": comparison["unclear"]},
                     "aesthetic": rubric,
-                    "best_attempt": {"attempt": best["attempt"], "score": best["score"], "image_path": str(store.path(artifact_id, best["image"]))},
+                    "best_attempt": {"attempt": best["attempt"], "score": best["score"], "image_path": str(store.path(artifact_id, best["image"])),
+                                     "document_viewport": best["metrics"].get("document_viewport"),
+                                     "remaining": remaining, "technically_correct": best["decision"]["technically_correct"]},
                     "review_status": record["status"],
                     "next_step": {"accept": "Show the image to the user, with any minor polish notes.",
                                   "edit": "Use Image Gen in edit mode on this attempt's image with decision.prompt, then call silicon_review_image with the new file.",
@@ -367,12 +404,14 @@ def create_server(directory: Path | None = None) -> MCPServer:
             "behavior_plan": selected.get("behavior_plan"),
             "figure_strategy": selected.get("figure_strategy"),
             "generation_steps": selected.get("generation_steps", []),
-            "guide_role": None if selected.get("algorithm_flow_plan") else "composition_reference" if selected.get("render_brief") else "target_structure",
-            "guide_optional": bool(selected.get("render_brief") or selected.get("algorithm_flow_plan")),
+            "reader_intent": selected.get("reader_intent"),
+            "generation_family": selected.get("generation_family"),
+            "guide_role": None if selected.get("algorithm_flow_plan") or selected.get("visual_explanation") else "composition_reference" if selected.get("render_brief") else "target_structure",
+            "guide_optional": bool(selected.get("render_brief") or selected.get("algorithm_flow_plan") or selected.get("visual_explanation")),
             "guide_path": str(guide_path) if guide_path.is_file() else None,
             "guide_uri": store.uri(artifact_id, "figures/" + figure_id + "/guide.png") if guide_path.is_file() else None,
             "review_uri": store.uri(artifact_id, "figures/" + figure_id + "/review.json"),
-            "review_status": "not_reviewed",
+            "review_status": loop_record(artifact_id, figure_id)["status"],
         }
 
     @mcp.resource("silicon://artifacts/{artifact_id}/figures/{figure_id}/contract.txt", mime_type="text/plain")
@@ -385,7 +424,9 @@ def create_server(directory: Path | None = None) -> MCPServer:
     def review_resource(artifact_id: str, figure_id: str) -> dict[str, Any]:
         """Prepared review evidence; status remains not_reviewed until the host inspects a bitmap."""
         result = store.read(artifact_id, "compiled")
-        return figure(result, figure_id).get("review_task", {})
+        record = loop_record(artifact_id, figure_id)
+        return {**figure(result, figure_id).get("review_task", {}), "status": record["status"], "history": record["attempts"],
+                "best_attempt": record.get("best_attempt")}
 
     @mcp.resource("silicon://artifacts/{artifact_id}/exports/{filename}", mime_type="application/zip")
     def export_resource(artifact_id: str, filename: str) -> bytes:

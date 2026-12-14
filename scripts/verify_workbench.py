@@ -149,7 +149,8 @@ def verify_workbench(browser, base, output, report, *, provider_checks=True):
             assert result["spec"]["nodes"][0]["label"] == "Input"
             assert result["spec"]["nodes"][0]["evidence"] == "输入"
             assert not project["input"].get("notes"), "New natural input unexpectedly has a second requirements field"
-            assert page.locator("#promptOutput").input_value() == result["prompt"]
+            current = next(item for item in result["figures"] if item["id"] == result["selected_figure_id"])
+            assert page.locator("#promptOutput").input_value() == current["generation_prompt"]
             assert page.locator("#resultTitle").inner_text() == result["spec"]["title"]
             page.screenshot(path=str(output / "workbench-result-desktop.png"), full_page=True)
             page.set_viewport_size({"width": 390, "height": 844})
@@ -167,6 +168,7 @@ def verify_workbench(browser, base, output, report, *, provider_checks=True):
                 assert portable["settings"]["automatic_visual_settings"] == result["settings"]["automatic_visual_settings"]
                 assert not any(MOCK_KEY.encode() in archive.read(name) for name in archive.namelist())
                 selected = next(item for item in portable["figures"] if item["id"] == portable["selected_figure_id"])
+                assert archive.read("figures/" + selected["id"] + "/prompt.txt").decode() == current["generation_prompt"]
                 if selected.get("requires_layout_guide"):
                     assert "figures/" + selected["id"] + "/layout-guide.png" in archive.namelist(), "Required generation reference was removed from export with the UI"
             page.locator("#refinement").evaluate("node => { node.open = true; }")

@@ -12,6 +12,9 @@ from pathlib import Path
 
 
 def render(result,figure):
+    if figure.get("visual_explanation"):
+        # Hardware rectangles would contradict the spatial correspondence.
+        return None
     if figure.get('structure_layout',{}).get('type')=='behavioral':
         from . import behavior_guide
         return behavior_guide.render(result,figure)
