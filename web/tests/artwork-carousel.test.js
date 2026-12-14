@@ -169,6 +169,17 @@ test('reading focus, hidden pages and offscreen rows pause playback; Play focus 
   b.advance(6000); b.rows.forEach((r) => centered(r, 1)); assert.equal(b.pause.getAttribute('aria-pressed'), 'true'); b.cleanup();
 });
 
+test('initial pageshow cannot cancel early navigation while artwork is loading', () => {
+  const b = browser();
+  b.previous.emit('click'); b.advance(200);
+  b.view.emit('pageshow'); b.advance(328);
+  b.rows.forEach((r) => centered(r, 4));
+  b.view.emit('pagehide'); b.advance(4000);
+  b.view.emit('pageshow'); b.advance(2528);
+  b.rows.forEach((r) => centered(r, 0));
+  b.cleanup();
+});
+
 test('reduced motion supports instant centered keyboard navigation without autoplay', () => {
   const b = browser({ reduced: true }); b.advance(6000); b.rows.forEach((r) => centered(r, 0));
   assert.equal(b.pause.disabled, true); assert.equal(b.key('End', 1).defaultPrevented, true);
