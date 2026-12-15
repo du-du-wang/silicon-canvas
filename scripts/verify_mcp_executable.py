@@ -18,7 +18,7 @@ from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.types import BlobResourceContents, ImageContent
 
-from silicon_canvas import engine, layout_guide
+from silicon_canvas import __version__, engine, layout_guide
 from design_coverage import (REPRESENTATIVE_CASES as DESIGN_CASES, source as design_source,
                              assert_contract as assert_design_contract,
                              assert_bundle as assert_design_bundle, report_case as design_report_case)
@@ -438,6 +438,7 @@ async def verify(command: Path, design_only: bool = False) -> dict:
             async with ClientSession(read, write, read_timeout_seconds=180) as client:
                 initialized = await client.initialize()
                 assert initialized.server_info.name == "Silicon Canvas"
+                assert initialized.server_info.version == __version__, initialized.server_info.version
                 tools = (await client.list_tools()).tools
                 assert {tool.name for tool in tools} == TOOLS
                 if design_only:
@@ -772,6 +773,7 @@ def main() -> None:
     if not command.is_file():
         parser.error("Command must be an executable file.")
     report = anyio.run(verify, command, arguments.design_only)
+    report["server_version"] = __version__
     rendered = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
     if arguments.output:
         arguments.output.parent.mkdir(parents=True, exist_ok=True)

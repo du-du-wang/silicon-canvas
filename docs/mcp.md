@@ -17,7 +17,21 @@ codex plugin add silicon-canvas@silicon-canvas
 
 如果以前已经手动配置 `[mcp_servers.silicon-canvas]`，确认插件安装成功后可禁用那一项，避免在工具列表出现两个来源。已有绘图产物不需要删除。
 
-开发本地插件时，在仓库根目录运行：
+### 升级插件
+
+如果通过 GitHub 安装过插件，在终端更新来源并重新安装，然后新建会话。
+
+```sh
+codex plugin marketplace upgrade silicon-canvas
+codex plugin add silicon-canvas@silicon-canvas
+codex plugin list --marketplace silicon-canvas
+```
+
+如果插件来源是本地目录，先更新该目录里的源码，再执行上面后两条命令。确认插件显示为已启用，且版本与预期一致。
+
+### 本地开发
+
+开发本地插件时，在仓库根目录运行以下命令。
 
 ```sh
 codex plugin marketplace add .
@@ -30,7 +44,14 @@ codex plugin add silicon-canvas@silicon-canvas
 
 ## 安装与客户端配置
 
-源码或 wheel 安装需要 **Python 3.11+**。在源码根目录运行：
+源码或 wheel 安装需要 **Python 3.11+**。从 [Releases](https://github.com/du-du-wang/silicon-canvas/releases/latest) 下载对应的文件。若只下载了 wheel，可在虚拟环境中直接安装。
+
+```sh
+python -m pip install ./silicon_canvas-0.8.0-py3-none-any.whl
+python -c "import shutil; print(shutil.which('silicon-canvas-mcp'))"
+```
+
+将输出的绝对路径作为客户端的 MCP 命令，参数留空。如果希望安装器同时生成配置文件，请解压源码包，进入源码根目录运行以下命令。
 
 ```powershell
 # Windows PowerShell
@@ -57,7 +78,7 @@ Windows 可用 `-InstallDir`、`-Python` 覆盖安装位置与解释器；macOS/
 
 ### Windows 便携包
 
-项目可构建 `silicon-canvas-mcp-windows-x64.zip`。使用此分发包时无需另外安装 Python：解压整个目录，把 `MCP-CONFIG.json` 中的 command 替换为 `silicon-canvas-mcp.exe` 的绝对路径，再添加到宿主。EXE 依赖相邻的 `_internal`，移动时保留完整文件夹。构建方式见 [贡献指南](../CONTRIBUTING.md)。
+从 [GitHub Releases](https://github.com/du-du-wang/silicon-canvas/releases/latest) 下载 `silicon-canvas-mcp-windows-x64.zip`，无需另外安装 Python。解压整个目录，把 `MCP-CONFIG.json` 中的 command 替换为 `silicon-canvas-mcp.exe` 的绝对路径，再添加到宿主。EXE 依赖相邻的 `_internal`，移动时保留完整文件夹。构建方式见 [贡献指南](../CONTRIBUTING.md)。
 
 ## Agent 调用流程
 

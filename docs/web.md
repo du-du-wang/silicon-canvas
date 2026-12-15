@@ -18,7 +18,7 @@ Web 演示将与 MCP 相同的 Python 编译核心放在浏览器 Worker 内运�
 
 导出包保留完整源规格、各视图提示词、参考、图注、假设和待审查材料，也记录核心返回的 `figure_strategy`。它们便于修改和追溯，但不代表实际图片已通过审查。概念功能区和产品外观不是实测裸片布局、尺寸或制造资料。
 
-首页作品包含实际 ImageGen 图片及原生结构预览；它们展示不同的视觉组织方式，不保证任意新输入产生同等结果。表达形式与用途见 [scenes.md](scenes.md)，完整体验见 [MCP 工作流](mcp.md#agent-调用流程)。
+首页展示了不同任务的实际成图，部分作品经过多轮修订。表达形式与用途见 [scenes.md](scenes.md)，完整体验见 [MCP 工作流](mcp.md#agent-调用流程)。
 
 ## API 与隐私
 
@@ -51,7 +51,7 @@ python -m http.server 8080 --directory dist
 
 ## 静态部署
 
-可以将 `dist/web/` 的内容托管到 GitHub Pages 或其他静态服务。资源使用相对路径，支持 Pages 项目站点的仓库子路径。
+可将 [Release](https://github.com/du-du-wang/silicon-canvas/releases/latest) 中的 `silicon-canvas-web.zip` 解压到静态服务器的站点目录，也可自行构建并部署 `dist/web/`。资源使用相对路径，支持 Pages 项目站点的仓库子路径。
 
 当前采用手动发布：维护者构建并验证后，将 `dist/web/` 的内容提交到 `gh-pages` 分支根目录，保留 `.nojekyll`。仓库 Pages 设置选择 **Deploy from a branch**，分支为 `gh-pages`、目录为 `/ (root)`。项目站点使用 `/silicon-canvas/` 子路径；源码 push 不会自动构建站点。
 

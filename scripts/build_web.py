@@ -6,7 +6,32 @@ import shutil
 import zipfile
 import tomllib
 
+if __package__:
+    from .build_showcase import thumbnail_name
+else:
+    from build_showcase import thumbnail_name
+
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def copy_site(source, target):
+    """Keep research notes, generation records and retired figures out of the site."""
+    catalog = Path("assets/showcase.json")
+    rows = json.loads((source / catalog).read_text(encoding="utf-8"))["rows"]
+    files = {catalog, Path("assets/logo.svg"), Path("assets/favicon.svg"),
+             Path("index.html"), Path("runtime-lock.json")}
+    files.update(p.relative_to(source) for p in source.iterdir() if p.suffix in {".js", ".css"})
+    for row in rows:
+        for entry in row:
+            artwork = Path(entry["source"])
+            if not artwork.is_relative_to("assets") or ".." in artwork.parts:
+                raise ValueError(f"Expected a site artwork path: {artwork}")
+            files.add(artwork)
+            files.add(Path("assets/showcase-thumbs") / thumbnail_name(entry["source"]))
+    for name in sorted(files):
+        destination = target / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source / name, destination)
 
 
 def main():
@@ -16,7 +41,7 @@ def main():
         if not target.resolve().is_relative_to(ROOT.resolve()) or target.is_symlink() or target.parent.is_symlink():
             raise RuntimeError("Unexpected build destination")
         shutil.rmtree(target)
-    shutil.copytree(ROOT / "web", target, ignore=shutil.ignore_patterns("tests", "package.json", "node_modules"))
+    copy_site(ROOT / "web", target)
     shutil.copy2(ROOT / "LICENSE", target / "LICENSE")
     # Keep the downloadable static distribution's notices self contained.
     (target / "docs").mkdir(exist_ok=True)

@@ -34,6 +34,7 @@ python -m pip install -e ".[dev]"
 | --- | --- |
 | `src/silicon_canvas/` | 共享语义合同、事实整理、图形规划、布局、渲染方案和导出 |
 | `src/silicon_canvas/mcp_server.py` | 本地 STDIO MCP 工具与资源 |
+| `plugins/silicon-canvas/` | Codex 插件、绘图 Skill、MCP 启动器与后端版本记录 |
 | `web/` | 静态工作台、模型请求适配与 Pyodide Worker |
 | `tests/`、`web/tests/` | 核心、协议、Web 行为与回归夹具 |
 | `scripts/` | 安装、构建和开发验证 |
@@ -105,7 +106,7 @@ PR 说明应包含实际问题、最终行为、验证方法和未解决限制�
 
 - 核对源码、版本、构建产物与验证范围对应，并在目标平台验证 MCP 启动。
 - 检查资源许可、依赖、凭据与公开内容；区分实际首图、编辑衍生图和原生结构预览。
-- 确认 Release 附件与安装说明一致，标签与三处版本字段匹配；核对 Pages 的 `gh-pages` 分支根目录及访问设置。
+- 确认 Release 附件与安装说明一致，标签与 Python、Web、插件及后端记录的版本一致；核对 Pages 的 `gh-pages` 分支根目录及访问设置。
 - 如果需要发布到其他包索引，另行完成该渠道的发布验证，不从本地构建推定已经上线。
 
 已有图片的审查只适用于当时的源规格和图片。改变真实生图输入或上游结构合同后，应重新查看实际位图。许可见 [LICENSE](LICENSE)、[第三方资源](docs/third-party.md)，数据处理见 [隐私说明](docs/privacy.md)。

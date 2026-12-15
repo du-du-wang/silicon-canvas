@@ -13,7 +13,7 @@ Silicon Canvas separates software correctness from generated-image quality. A pa
 | Installed or portable MCP | `python scripts/verify_mcp_executable.py PATH_TO_MCP` | Real STDIO discovery, preparation, compilation, resources and export from another working directory |
 | Python distributions | `python -m build` | Installable wheel and source distribution; inspect contents before release |
 
-Use Python 3.11 or later. Browser checks need Playwright Chromium. The default checks use synthetic fixtures or local mock providers and do not need a real API key or invoke paid image generation. CI repeats the core checks on Linux and Windows; a local pass does not establish a remote CI result.
+Use Python 3.11 or later. Browser checks need Playwright Chromium. The default checks use synthetic fixtures or local mock providers and do not need a real API key or invoke paid image generation. The optional CI template covers Linux and Windows. The repository currently publishes manually.
 
 ## Test sources
 
@@ -23,7 +23,7 @@ Changes to fixtures must preserve the intended independent invariant. Do not rew
 
 ## Actual images
 
-The [homepage showcase](../web/index.html#showcaseTitle) contains selected generated images, branded edits and explicitly identified native structure previews. Associated prompts, source records and available generation/review metadata remain beside the assets. Historical metadata describes the version used for that image; it is not a claim that the current compiler produced identical pixels.
+The [homepage showcase](https://du-du-wang.github.io/silicon-canvas/#showcaseTitle) includes selected generations and edited variants. The repository keeps available source records beside their images. The static build only copies gallery artwork and previews. Historical records describe the version used for that image.
 
 For each new Image Gen trial, review technical correctness, reading order and readability at its intended document size. Keep the exact tool-returned prompt, source, supplied reference roles and original output. Identify subsequent edits separately. Generated labels, routing, formulas and fine physical details can still require another image-editing pass.
 

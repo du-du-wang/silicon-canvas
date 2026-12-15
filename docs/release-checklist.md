@@ -4,7 +4,7 @@ Silicon Canvas ships a local STDIO MCP server and a static Web demonstration. Ma
 
 ## Prepare a version
 
-- Keep `pyproject.toml`, `src/silicon_canvas/__init__.py` and `web/package.json` on the same version. Prefix the release tag with `v`, for example `v0.7.0`.
+- Keep Python, Web, the Codex plugin manifest and its backend pin on the same version. Run `python -m unittest tests.test_distribution` and confirm that `git diff <backend-commit> HEAD -- src/silicon_canvas` is empty. Prefix the release tag with `v`, for example `v0.8.0`.
 - Update the changelog, installation instructions, selected examples and workspace screenshot.
 - Verify the relevant behavior, the installed MCP process and the actual built Web. Keep the source commit and validation evidence associated with the release.
 - Inspect the wheel, source archive, Web ZIP and portable bundle. Exclude credentials, local configuration, internal designs, temporary experiments and raw third-party reference images.
@@ -19,6 +19,15 @@ Build from the intended source commit using the commands in [CONTRIBUTING.md](..
 - A source distribution, `*.tar.gz`.
 - The static site, `silicon-canvas-web.zip`.
 - The complete Windows portable MCP, `silicon-canvas-mcp-windows-x64.zip`.
+
+Build from a clean checkout. Use the tagged source to regenerate the Web archive so stale files from a previous release are never selected.
+
+```sh
+python scripts/build_web.py
+python -c "import shutil; shutil.make_archive('dist/silicon-canvas-web', 'zip', 'dist/web')"
+```
+
+Extract the source distribution and confirm the plugin manifests, skill and WebP previews are present. Run the distribution tests from the extracted tree. Install the wheel in a fresh environment, then run the STDIO check against the installed launcher and again against the extracted Windows executable.
 
 Calculate SHA-256 over the exact files being uploaded. After publication, download them and compare with `SHA256SUMS`:
 

@@ -43,7 +43,8 @@ def copy_documentation(portable):
         destination.parent.mkdir(parents=True, exist_ok=True)
         if source.suffix == ".md":
             text = source.read_text(encoding="utf-8")
-            text = re.sub(r"(!?\[[^\]]*\]\()([^)]+)(\))", lambda match: public_link(match, source), text)
+            # A linked image has two targets: the raw image and the outer link.
+            text = re.sub(r"(!\[[^\]]*\]\(|\]\()([^)]+)(\))", lambda match: public_link(match, source), text)
             text = re.sub(r'''(<(?:img|a)\b[^>]*\b(?:src|href)=["'])([^"']+)(["'])''',
                           lambda match: public_link(match, source), text, flags=re.IGNORECASE)
             destination.write_text(text, encoding="utf-8", newline="\n")

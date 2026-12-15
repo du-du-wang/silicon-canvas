@@ -1,15 +1,23 @@
 # Changelog
 
-## 0.8.0 (unreleased)
+## 0.8.0 — 2026-12-15
 
-- Plan a reader question and visible evidence in the host's existing semantic response. Aligned positions, matched views, shared resources and return paths have distinct layouts. Default artwork lettering is English.
-- Inspect the actual bitmap for connection endpoints, guards, membership, sampled values, grid dimensions and repeated views. Reuse the current attempt when review evidence is incomplete. Preserve the strongest technically sound image across edits.
-- The web workbench, MCP and drawing bundle share the generation prompt. The longer technical contract remains available separately.
-- Compact Image Gen prompts and figure-specific canvas suggestions, with the full review contract available separately.
-- Image review loop with bitmap measurements, independent visual readback, and targeted edits or regeneration. Selection prioritizes images without outstanding technical issues.
-- Codex plugin with a discoverable marketplace entry, Silicon Canvas branding, the drawing workflow Skill, and its bundled MCP launcher.
-- Isolated, pinned backend setup on first use; existing clients can continue using the standalone MCP installation.
-- Plugin installation instructions in the README and MCP guide.
+Silicon Canvas can now guide an agent from the initial design description through image generation, visual review and revision.
+
+### Drawing and review
+
+- Give shared resources, return paths and repeated units distinct layouts. Keep matching positions aligned across phases and memory boundaries.
+- Check the generated image against the design, including connection endpoints, matrix dimensions, sampled values and transition conditions.
+- Recheck missing review evidence on the same image. For visible errors, choose between a local edit and regeneration and keep the strongest technically correct attempt.
+- Share the same concise generation prompt across MCP, the Web workbench and the exported drawing bundle.
+
+### Installation and Web
+
+- Install the Codex plugin with a bundled skill and a pinned MCP backend. Standalone MCP clients can use the Windows portable archive or the Python package.
+- Browse 32 examples in two synchronized rows, including 11 new figures. The viewer loads full-resolution images on demand.
+- Keep the Web distribution limited to the files the site uses. Include the Codex plugin and WebP thumbnails in the source archive.
+
+Image generation and visual interpretation require a capable host. Check labels and connections before publishing a technical figure.
 
 ## 0.7.0 — 2026-10-19
 

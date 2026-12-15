@@ -1,9 +1,15 @@
 include LICENSE README.md SECURITY.md CONTRIBUTING.md .env.example
 include CHANGELOG.md
 include .gitignore .gitattributes
-recursive-include .github *.yml *.md
+include .agents/plugins/marketplace.json
+include plugins/silicon-canvas/.codex-plugin/plugin.json
+include plugins/silicon-canvas/.mcp.json plugins/silicon-canvas/backend.json
+include plugins/silicon-canvas/LICENSE
+recursive-include plugins/silicon-canvas/assets *.svg
+recursive-include plugins/silicon-canvas/scripts *.py
+recursive-include plugins/silicon-canvas/skills *.md
 recursive-include scripts *.py *.ps1 *.sh
-recursive-include web *.html *.css *.js *.json *.svg *.png *.txt
+recursive-include web *.html *.css *.js *.json *.svg *.png *.webp *.txt
 recursive-include examples *.json
 recursive-include docs *.md *.json *.png *.yml
 recursive-include tests *.py *.json *.md

@@ -15,6 +15,10 @@ START = "<!-- showcase:generated:start -->"
 END = "<!-- showcase:generated:end -->"
 
 
+def thumbnail_name(source):
+    return Path(source.removeprefix("assets/").replace("/", "--")).with_suffix(".webp").name
+
+
 def build():
     rows = json.loads((WEB / "assets/showcase.json").read_text(encoding="utf-8"))["rows"]
     destination = WEB / "assets/showcase-thumbs"
@@ -26,7 +30,7 @@ def build():
         markup.append(f'      <div id="{row_id}" class="wb-artwork-strip" tabindex="0" aria-label="作品第{row_index + 1}行，两行同步切换，点击查看图片与介绍">')
         for entry in entries:
             source = WEB / entry["source"]
-            name = Path(entry["source"].removeprefix("assets/").replace("/", "--")).with_suffix(".webp").name
+            name = thumbnail_name(entry["source"])
             thumbnail = destination / name
             with Image.open(source) as image:
                 rgba = ImageOps.exif_transpose(image).convert("RGBA")
@@ -53,7 +57,7 @@ def build():
     html = page.read_text(encoding="utf-8")
     before, rest = html.split(START, 1)
     _, after = rest.split(END, 1)
-    page.write_text(before + "\n".join(markup) + after, encoding="utf-8")
+    page.write_text(before + "\n".join(markup) + after, encoding="utf-8", newline="\n")
     return {"images": sum(map(len, rows)), "original_bytes": original_bytes,
             "thumbnail_bytes": thumbnail_bytes, "saved_percent": round(100 * (1 - thumbnail_bytes / original_bytes), 1)}
 
